@@ -1,6 +1,6 @@
 # TranoGasy Facebook Real-Estate Ingestion Pipeline — Architecture, Workflow & Reference
 
-> **Status:** Production Architecture (Verified across distributed multi-instance lease locking, Bright Data v3 scraping & free snapshot replay, Multimodal Gemini Vision OCR + deterministic feature/pricing analysis, 3-tier Google Places + Fokontany spatial grid matching, Sharp pixel contact redaction, GCS storage, Zero-Touch auto-approval, Shadow User ownership claims, and the `/admin/scraper` control console).
+> **Status:** Live Production Architecture (Verified across distributed multi-instance lease locking on Oracle Cloud `api.tranogasy.mg`, Bright Data v3 scraping & free snapshot replay, Multimodal Gemini Vision OCR + deterministic feature/pricing analysis, 3-tier Google Places + Fokontany spatial grid matching, Sharp pixel contact redaction, GCS storage, Zero-Touch auto-approval, Shadow User ownership claims, and the standalone Private Admin PWA at `https://admin.tranogasy.mg` behind Cloudflare Zero Trust Access).
 > **Primary Value:** Replaces manual monitoring across Malagasy public Facebook real-estate groups with a fault-isolated, cost-controlled, multi-instance-safe ingestion pipeline — triaging listings into Zero-Touch auto-publication, 1-click validation, or an advertiser follow-up call queue while keeping raw posts isolated from `properties` until approved.
 
 ---
@@ -12,7 +12,7 @@ Antananarivo and regional Facebook real-estate groups mix residential/commercial
 The pipeline minimizes Bright Data, Gemini AI, Google Places API, GCS storage, and human moderation costs through seven layers:
 
 1. **Master Pause Switch (`isLive: false` by default):**
-   - Zero scheduled Bright Data or Gemini calls occur unless an admin switches the console to **LIVE (Actif)** in `/admin/scraper`.
+   - Zero scheduled Bright Data or Gemini calls occur unless an admin switches the console to **LIVE (Actif)** in the standalone Admin PWA (`https://admin.tranogasy.mg`).
 2. **Tana Active-Hours Window (`onlyActiveHours: true`, `06:00–22:00` UTC+3):**
    - `getMadagascarHour()` restricts scheduled polling to Madagascar daytime (`activeHourStart..activeHourEnd`), skipping 8 night hours to cut scheduled Bright Data fetches by **~33%**.
 3. **Bright Data Delta Exclusion (`posts_to_not_include`):**
@@ -66,7 +66,7 @@ flowchart TD
 #### Stage 1: Scheduling, Proportional Scaling & Distributed Lease Locking
 - **Tick Loop (`fb-ingestion.service.ts`):** `onModuleInit()` initializes a `15_000`ms (`15s`) `setInterval` (`schedulerTimer`) plus a precision `setTimeout` (`precisionTriggerTimer`) when a cycle boundary is within `65s`, after bootstrapping default config, target groups, and running orphaned-job recovery. `schedulerTick()` persists heartbeats (`lastSchedulerTickAt`, `lastSchedulerStatus`, `lastSchedulerNote`), appends state transitions/runs to `activityLog` (capped to 30) and `runHistory` (capped to 12), and `getConfigWithDiagnostics()` computes live `schedulerDiagnostics` (`paused`, `waiting_next_cycle`, `due_now`, `running`, `importing_snapshot`, `sleeping_night`, `no_active_groups`).
 - **Multi-Instance Safe Distributed Leases (`activeRun` & `activeBackfill`):**
-  - Because local dev and production (e.g. Render) can point to the same MongoDB Atlas database, runs and backfills never rely solely on in-memory flags.
+  - Because local dev and production (Oracle Cloud ARM VM at `api.tranogasy.mg`) can point to the same MongoDB Atlas database, runs and backfills never rely solely on in-memory flags.
   - Each process identifies itself via `instanceId = "${os.hostname()}:${process.pid}:${crypto.randomUUID()}"`.
   - `markRunStarted()` atomically acquires `activeRun` via `configModel.findOneAndUpdate`, emits a heartbeat every `15_000`ms (`RUN_HEARTBEAT_INTERVAL_MS`), and expires leases only if `heartbeatAt` / `updated_at` exceeds `120_000`ms (`RUN_STALE_LEASE_MS`) or if `ownerHost` matches the local machine and `process.kill(ownerPid, 0)` throws `ESRCH`.
   - Crucially, root `lastPollStatus` stays non-`'running'` in MongoDB while `activeRun` is active; `applyActiveStateOverlay()` projects `activeRun` (and `activeBackfill`) onto API responses as `lastPollStatus: 'running' | 'importing_snapshot'`, preventing older server instances without `activeRun` support from mistakenly marking active runs as interrupted.
@@ -135,7 +135,7 @@ flowchart TD
 #### Stage 7: 3-Tier Triage ("Zero-Touch"), Publishing & Admin Review
 Each processed candidate is assigned a `workflowLane` by `evaluateCandidateWorkflowLane`:
 - **`auto_published` (Zero-Touch IA):** When `autoApproveEnabled` is `true` and the candidate has `type`, `matchedCityId`, phone, `>= 1` GCS image, explicit price or allowed estimated price (`autoApproveAllowEstimatedPrice`), `qualityScore >= autoApproveMinQualityScore` (default `75`), and sufficient `aiConfidence` (`high`, or `medium` with `qualityScore >= max(82, minScore + 5)`), it is immediately published via `approveCandidate(..., 'system_auto', { isAutoApproved: true })`.
-- **`fast_check` (`🟡 Validation 1-Clic`):** Complete listing ready for rapid human confirmation/editing in `/admin/scraper`.
+- **`fast_check` (`🟡 Validation 1-Clic`):** Complete listing ready for rapid human confirmation/editing in the Admin PWA (`https://admin.tranogasy.mg`).
 - **`call_queue` (`🟠 File d'appel`):** Missing one or more core prerequisites (type, Fokontany, phone, image, or price). Admins can trigger phone calls (`tel:`), send targeted Malagasy WhatsApp follow-ups (`💬 WhatsApp (MG)`), and track `contactFollowUpStatus` (`none`, `called`, `messaged_waiting`, `answered`).
 
 ---
@@ -158,9 +158,9 @@ Scraped properties published to `properties` look native on the public site whil
 
 ---
 
-## 4. Admin Console (`/admin/scraper`)
+## 4. Private Admin PWA (`tranogasy 2.0/admin` — `https://admin.tranogasy.mg`)
 
-Guarded by an inline Admin Login gate (`POST /api/fb-ingestion/admin-login` supporting phone or email + password) and `FbAdminGuard`, the page polls adaptively (`2s` while running, `3s` within `25s` of a cycle boundary, `10s` while LIVE idle, `30s` while paused, plus `visibilitychange` refresh), polls active backfill jobs every `1.5s`, keeps visited tabs mounted for instant switching, and renders `ScraperCycleCockpit` + a persistent bottom-right `FloatingOperationHud`:
+Extracted completely out of the public consumer frontend (`frontend/` contains zero admin code or routes) and hosted on **Cloudflare Workers Static Assets** behind **Cloudflare Zero Trust Access** (`All traffic`, Cloudflare account members only). Guarded by an inline Admin Login gate (`POST /api/fb-ingestion/admin-login` supporting phone or email + password) and `FbAdminGuard` (`x-admin-secret` + signed `x-auth-token` / `Authorization: Bearer` + MongoDB admin role verification), the app polls adaptively (`2s` while running, `3s` within `25s` of a cycle boundary, `10s` while LIVE idle, `30s` while paused, plus `visibilitychange` refresh), polls active backfill jobs every `1.5s`, keeps visited tabs mounted for instant switching, and renders `ScraperCycleCockpit` + a persistent bottom-right `FloatingOperationHud`:
 
 | Tab | Key Capabilities |
 | :--- | :--- |
@@ -181,7 +181,7 @@ Top control bar features **LIVE/PAUSE** toggle, poll interval selector (`10m`, `
 | :--- | :--- |
 | `fb-ingestion/fb-ingestion.module.ts` | Registers `FbIngestionConfig`, `FbGroupTarget`, `FbSeenPost`, `FbIngestedCandidate`, `FbPlaceGeoCache`, `Property`, `City`, and `User` schemas and module providers. |
 | `fb-ingestion/fb-ingestion.controller.ts` | Exposes public `POST /api/fb-ingestion/admin-login` and `@UseGuards(FbAdminGuard)` admin routes. |
-| `fb-ingestion/fb-admin.guard.ts` | Validates `x-user-id` ObjectId against `User` (`role === 'admin' \|\| 'superadmin'`). |
+| `fb-ingestion/fb-admin.guard.ts` | Enforces constant-time `x-admin-secret` (`ADMIN_ACCESS_SECRET`), verifies signed `x-auth-token` / `Authorization: Bearer` (`AUTH_TOKEN_SECRET`), and asserts MongoDB `User` `role === 'admin' \|\| 'superadmin'`. |
 | `fb-ingestion/fb-ingestion.service.ts` | Bootstrapping, `15s` scheduler loop + precision timer, `schedulerDiagnostics`, `activityLog`/`runHistory`, `15s` lease heartbeats (`activeRun`/`activeBackfill`), `120s` stale recovery, 2-worker AI/GCS orchestrator, triage, approve/unpublish/reject, Shadow Users, and legacy backfill. |
 | `fb-ingestion/fb-brightdata.service.ts` | Bright Data Dataset v3 client (`listSnapshots`, `triggerCollection`, `waitForSnapshot` 4s poll, `downloadSnapshot` 90s full-body timeout). |
 | `fb-ingestion/fb-gemini.service.ts` | Multimodal Gemini REST JSON-Schema parser + 5-model Free-Tier failover pool. |
@@ -200,22 +200,27 @@ Top control bar features **LIVE/PAUSE** toggle, poll interval selector (`10m`, `
 | `common/property-sanitizer.util.ts` | Strips internal origin/claim/shadow/AI audit fields for public responses and scrubs locked contact details. |
 | `properties/properties.service.ts` & `properties.controller.ts` | Handles contact unlock (`50 JP`) and verified-phone claim discovery/takeover (`claimable` / `claim`). |
 
-### Frontend (`tranogasy 2.0/frontend/src/`)
+### Standalone Private Admin PWA (`tranogasy 2.0/admin/`)
 
 | File | Responsibility |
 | :--- | :--- |
-| `services/fbIngestion.service.ts` | Typed Layer-1 API client calling `/api/fb-ingestion/*` with `x-user-id` admin header. |
-| `app/admin/scraper/page.tsx` | Admin auth gate, master pipeline controls, Zero-Touch settings, telemetry, run/backfill polling loops, tab shell, and `FloatingOperationHud`. |
-| `components/admin/scraper/ValidationQueueTab.tsx` | Candidate review cards, lane/status/type/group filters, publisher grouping, AI/deterministic reanalysis, bulk auto-approve, call/WhatsApp cockpit, and publish/unpublish/reject actions. |
-| `components/admin/scraper/GroupsManagerTab.tsx` | Group CRUD, daily credit estimate, single-group runs, saturation alerts, and velocity metrics. |
-| `components/admin/scraper/OverlapMatrixTab.tsx` | Group redundancy matrix & instant pause controls. |
-| `components/admin/scraper/PublishedOriginsTab.tsx` | Live property origin & claim audit view + Shadow User backfill console. |
-| `components/admin/scraper/OperationProgressCard.tsx` | Shared live progress bar, step indicator, elapsed timer hook, ETA, cancel, retry, and stat chips. |
-| `components/admin/scraper/ScraperCycleCockpit.tsx` | Live circular cycle countdown ring, Tana UTC+3 clock sync, 4-step continuous loop visualizer, backend scheduler heartbeat indicator, KPI pills, and expandable chronological activity feed + run history. |
-| `components/admin/scraper/FloatingOperationHud.tsx` | Sticky bottom-right progress mini-cards and auto-dismissing toast stack. |
-| `components/admin/scraper/AdminPhotoGalleryModal.tsx` | Fullscreen zoomable photo modal with keyboard navigation, cover promotion, and image deletion. |
-| `components/admin/scraper/AsyncToggleSwitch.tsx` | Optimistic, non-blocking toggle switch component. |
-| `components/admin/scraper/featureLabels.ts` | French/Malagasy UI labels for `missingFields` and all 37 `PROPERTY_FEATURE_GROUPS` items. |
+| `wrangler.jsonc` | Cloudflare Workers Static Assets config (`directory: ./dist`, `not_found_handling: single-page-application`). |
+| `src/lib/adminAuth.ts` | Admin session persistence (`tranogasy_admin_session`) and public listing URL helper (`VITE_PUBLIC_SITE_URL`, default `https://tranogasy.mg`). |
+| `src/services/api.ts` | Central `apiFetch` client injecting `x-auth-token`, `Authorization: Bearer`, and `x-admin-secret` (`VITE_ADMIN_ACCESS_SECRET`) against `VITE_API_URL`. |
+| `src/services/fbIngestion.service.ts` | Typed Layer-1 API client calling `/api/fb-ingestion/*`. |
+| `src/services/image.service.ts` | Client-side image compression and authenticated upload to `POST /api/fb-ingestion/upload-image`. |
+| `src/App.tsx` | Admin auth gate, master pipeline controls, Zero-Touch settings, telemetry, run/backfill polling loops, tab shell, and `FloatingOperationHud`. |
+| `src/components/AdminHeader.tsx` | Standalone PWA header with session info, public site shortcut, and logout controls. |
+| `src/components/admin/scraper/ValidationQueueTab.tsx` | Candidate review cards, lane/status/type/group filters, publisher grouping, AI/deterministic reanalysis, bulk auto-approve, call/WhatsApp cockpit, and publish/unpublish/reject actions. |
+| `src/components/admin/scraper/GroupsManagerTab.tsx` | Group CRUD, daily credit estimate, single-group runs, saturation alerts, and velocity metrics. |
+| `src/components/admin/scraper/OverlapMatrixTab.tsx` | Group redundancy matrix & instant pause controls. |
+| `src/components/admin/scraper/PublishedOriginsTab.tsx` | Live property origin & claim audit view + Shadow User backfill console. |
+| `src/components/admin/scraper/OperationProgressCard.tsx` | Shared live progress bar, step indicator, elapsed timer hook, ETA, cancel, retry, and stat chips. |
+| `src/components/admin/scraper/ScraperCycleCockpit.tsx` | Live circular cycle countdown ring, Tana UTC+3 clock sync, 4-step continuous loop visualizer, backend scheduler heartbeat indicator, KPI pills, and expandable chronological activity feed + run history. |
+| `src/components/admin/scraper/FloatingOperationHud.tsx` | Sticky bottom-right progress mini-cards and auto-dismissing toast stack. |
+| `src/components/admin/scraper/AdminPhotoGalleryModal.tsx` | Fullscreen zoomable photo modal with keyboard navigation, cover promotion, and image deletion. |
+| `src/components/admin/scraper/AsyncToggleSwitch.tsx` | Optimistic, non-blocking toggle switch component. |
+| `src/components/admin/scraper/featureLabels.ts` | French/Malagasy UI labels for `missingFields` and all 37 `PROPERTY_FEATURE_GROUPS` items. |
 
 ---
 
@@ -223,8 +228,9 @@ Top control bar features **LIVE/PAUSE** toggle, poll interval selector (`10m`, `
 
 ### Facebook Ingestion (`FbIngestionController` — `/api/fb-ingestion`)
 - **Public:** `POST /api/fb-ingestion/admin-login`
-- **Admin-Guarded (`x-user-id`):**
+- **Admin-Guarded (`x-admin-secret` + signed `x-auth-token` / `Authorization: Bearer`):**
   - `GET / PATCH /api/fb-ingestion/config`
+  - `POST /api/fb-ingestion/upload-image`
   - `GET /api/fb-ingestion/resolve-location?q=&groupName=`
   - `GET / POST /api/fb-ingestion/groups`, `PATCH / DELETE /api/fb-ingestion/groups/:groupId`
   - `GET /api/fb-ingestion/overlap-matrix`
@@ -264,12 +270,27 @@ Never commit secrets to version control. Configure these variables in `.env` or 
 | `ADMIN_PRESEED_EMAIL` | Pre-seeded admin email (`admin@tranogasy.mg` default) |
 | `ADMIN_PRESEED_PASSWORD` | Initial password hashed with bcrypt when bootstrapping/updating the admin user |
 | `ADMIN_PRESEED_USERNAME` | Initial admin display name (`Admin TranoGasy` default) |
+| `AUTH_TOKEN_SECRET` | Secret signing/verifying admin & user auth tokens |
+| `ADMIN_ACCESS_SECRET` | Optional shared secret required in `x-admin-secret` header (must match `VITE_ADMIN_ACCESS_SECRET` in Admin PWA) |
+| `API_DOMAIN` | Public domain served by Caddy (`api.tranogasy.mg`) |
+| `API_PUBLIC_URL` | Public API base URL for webhooks (`https://api.tranogasy.mg`) |
+| `FRONTEND_URL` | Public frontend base URL for payment redirects (`https://tranogasy.mg`) |
+| `CORS_ORIGINS` | Comma-separated allowed web/mobile/admin origins |
+
+### Admin PWA Environment Variables (`tranogasy 2.0/admin` — Cloudflare Workers Build)
+
+| Variable | Purpose |
+| :--- | :--- |
+| `VITE_API_URL` | Production backend API URL (`https://api.tranogasy.mg/api`) |
+| `VITE_PUBLIC_SITE_URL` | Consumer site base URL for published listing links (`https://tranogasy.mg`) |
+| `VITE_ADMIN_ACCESS_SECRET` | Shared secret sent in `x-admin-secret` (matches backend `ADMIN_ACCESS_SECRET`) |
 
 ---
 
 ## 8. Unit Tests & Known Roadmap
 
 ### Unit Test Suites (`tranogasy 2.0/backend/src/fb-ingestion/`)
+- `fb-admin.guard.spec.ts` — Signed token verification, `x-admin-secret` enforcement, and admin/superadmin role authorization.
 - `fb-ingestion.service.spec.ts` — Multi-instance shared-DB lease protection, stale orphan recovery, cancellation, backfill tracking, triage/reanalysis/auto-approve, and per-post resilience.
 - `fb-city-matcher.service.spec.ts` — Spatial grid nearest-Fokontany matching, corridor extraction, Google Places integration, and text fallback scoring.
 - `fb-feature-analyzer.util.spec.ts` — FR/MG/EN feature extraction/negation, description layout preservation, agency fees, room defaults, price estimation, and quality scoring.
@@ -279,5 +300,5 @@ Never commit secrets to version control. Configure these variables in `.env` or 
 1. **Perceptual Image Hashing (pHash):** Detect identical photos reposted across groups with completely rewritten copy and different SIM numbers before invoking Gemini/GCS.
 2. **Land (`land`) & Seeker Lead (`seeker_request`) Queues:** Route classified land plots (*Tany amidy*) and buyer-request leads into dedicated tabs once supported in TranoGasy's product surface.
 3. **Price Anomaly Guardrails:** Surface explicit sanity badges when `rent > 20_000_000` (unconverted FMG risk) or `sale < 5_000_000`.
-4. **Signed Admin Auth Guard:** Upgrade `FbAdminGuard` from `x-user-id` header lookup to signed JWT / Firebase token verification across `/api/fb-ingestion/*` routes.
-5. **Adaptive Limit Auto-Tuning:** Automatically bump `scrapeLimitPer30Min` on repeated `missedWindowAlerts` or suggest pausing highly redundant groups directly from `OverlapMatrixTab`.
+4. **Adaptive Limit Auto-Tuning:** Automatically bump `scrapeLimitPer30Min` on repeated `missedWindowAlerts` or suggest pausing highly redundant groups directly from `OverlapMatrixTab`.
+*(Note: Signed Admin Auth Guard + `x-admin-secret` + standalone Zero-Trust Admin PWA are implemented and live at `https://admin.tranogasy.mg`.)*
