@@ -17,7 +17,6 @@ import {
   Power,
   Moon,
   Sun,
-  Sparkles,
   X,
   AlertTriangle,
   Loader2,
@@ -427,14 +426,6 @@ export default function AccountPage() {
                   <DarkModeToggle />
                 </div>
                 <AccountPricingMenuItem />
-                {(currentUser?.role === 'admin' || currentUser?.role === 'superadmin') && (
-                  <MenuItem
-                    icon={Sparkles}
-                    title="Ingestion Facebook (Admin)"
-                    subtitle="Scraper, fréquence des groupes & file de validation"
-                    href="/admin/scraper"
-                  />
-                )}
                 <MenuItem
                   icon={UserCircle}
                   title="Paramètres du compte"

@@ -1,10 +1,6 @@
-'use client';
-
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import {
   AlertTriangle,
-  ArrowLeft,
   Ban,
   CheckSquare,
   Download,
@@ -22,16 +18,22 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import Header from '@/components/Header';
-import { useUserStore } from '@/store/userStore';
+import AdminHeader from '@/components/AdminHeader';
+import {
+  clearAdminSession,
+  getStoredAdminSession,
+  saveAdminSession,
+  type AdminSession,
+} from '@/lib/adminAuth';
+import { setUnauthorizedListener } from '@/services/api';
 import {
   type BackfillJobState,
-  BrightDataSnapshotMeta,
-  FbGroupTarget,
-  FbIngestionConfig,
-  FbOverlapMatrixRow,
+  type BrightDataSnapshotMeta,
+  type FbGroupTarget,
+  type FbIngestionConfig,
+  type FbOverlapMatrixRow,
   fbIngestionService,
-  RunSummary,
+  type RunSummary,
 } from '@/services/fbIngestion.service';
 import ValidationQueueTab from '@/components/admin/scraper/ValidationQueueTab';
 import GroupsManagerTab from '@/components/admin/scraper/GroupsManagerTab';
@@ -90,20 +92,35 @@ function getScraperEtaFallback(phase: string | null | undefined): string | null 
 }
 
 const GEMINI_MODELS = [
-  { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Recommandé — Rapide & Quotas élevés)' },
-  { value: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Rapide / Secours)' },
+  {
+    value: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite (Recommandé — Rapide & Quotas élevés)',
+  },
+  {
+    value: 'gemini-3.1-flash-lite',
+    label: 'Gemini 3.1 Flash-Lite (Rapide / Secours)',
+  },
   { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Standard)' },
   { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Précis)' },
-  { value: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview (Quota limité)' },
+  {
+    value: 'gemini-3-flash-preview',
+    label: 'Gemini 3 Flash Preview (Quota limité)',
+  },
 ];
 
-export default function AdminScraperPage() {
-  const userSession = useUserStore((s) => s.user);
-  const setUser = useUserStore((s) => s.setUser);
-  const initializeUser = useUserStore((s) => s.initialize);
-  const currentUser = userSession?.user ?? userSession;
+export default function App() {
+  const [session, setSession] = useState<AdminSession | null>(() =>
+    getStoredAdminSession(),
+  );
+  const [authChecking, setAuthChecking] = useState<boolean>(() =>
+    Boolean(getStoredAdminSession()),
+  );
+
+  const currentUser = session?.user ?? null;
   const userId = String(currentUser?._id || '');
-  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'superadmin';
+  const isAdmin =
+    Boolean(session?.authToken) &&
+    (currentUser?.role === 'admin' || currentUser?.role === 'superadmin');
 
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -111,7 +128,9 @@ export default function AdminScraperPage() {
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('queue');
-  const [visitedTabs, setVisitedTabs] = useState<Set<AdminTab>>(() => new Set(['queue']));
+  const [visitedTabs, setVisitedTabs] = useState<Set<AdminTab>>(
+    () => new Set(['queue']),
+  );
 
   const [config, setConfig] = useState<FbIngestionConfig | null>(null);
   const [groups, setGroups] = useState<FbGroupTarget[]>([]);
@@ -122,9 +141,13 @@ export default function AdminScraperPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [launchingMode, setLaunchingMode] = useState<'scrape' | 'snapshot'>('scrape');
+  const [launchingMode, setLaunchingMode] = useState<'scrape' | 'snapshot'>(
+    'scrape',
+  );
   const [isCancellingRun, setIsCancellingRun] = useState(false);
-  const [recoveringSnapshotId, setRecoveringSnapshotId] = useState<string | null>(null);
+  const [recoveringSnapshotId, setRecoveringSnapshotId] = useState<
+    string | null
+  >(null);
   const [runPollWarning, setRunPollWarning] = useState<string | null>(null);
   const [runOutcomeCard, setRunOutcomeCard] = useState<{
     status: 'completed' | 'cancelled' | 'error';
@@ -134,7 +157,9 @@ export default function AdminScraperPage() {
 
   const [backfillJob, setBackfillJob] = useState<BackfillJobState | null>(null);
   const [isCancellingBackfill, setIsCancellingBackfill] = useState(false);
-  const [backfillPollWarning, setBackfillPollWarning] = useState<string | null>(null);
+  const [backfillPollWarning, setBackfillPollWarning] = useState<string | null>(
+    null,
+  );
   const [showBackfillCard, setShowBackfillCard] = useState(false);
 
   const [originsRefreshNonce, setOriginsRefreshNonce] = useState(0);
@@ -142,7 +167,9 @@ export default function AdminScraperPage() {
 
   const [toasts, setToasts] = useState<HudToast[]>([]);
   const [lastSummary, setLastSummary] = useState<RunSummary | null>(null);
-  const [syncingGroupIds, setSyncingGroupIds] = useState<Set<string>>(() => new Set());
+  const [syncingGroupIds, setSyncingGroupIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [syncingConfig, setSyncingConfig] = useState(false);
 
   const isPollingCompletionRef = useRef(false);
@@ -154,9 +181,75 @@ export default function AdminScraperPage() {
   const backfillPollFailuresRef = useRef(0);
   const controlBarRef = useRef<HTMLElement | null>(null);
 
-  // Toast management (non-blocking stack, supports updating pending -> ok/err)
   const toastIdCounterRef = useRef(0);
-  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
+
+  const handleLogout = useCallback((reason?: string) => {
+    clearAdminSession();
+    setSession(null);
+    setConfig(null);
+    setGroups([]);
+    setMatrix([]);
+    setSnapshots([]);
+    setLoading(false);
+    hasLoadedConfigRef.current = false;
+    wasRunActiveRef.current = false;
+    if (reason) {
+      setLoginError(reason);
+    }
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedListener(() => {
+      handleLogout('Session administrateur expirée. Veuillez vous reconnecter.');
+    });
+    return () => setUnauthorizedListener(null);
+  }, [handleLogout]);
+
+  // Verify stored token against backend on initial mount
+  useEffect(() => {
+    const stored = getStoredAdminSession();
+    if (!stored) {
+      setAuthChecking(false);
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    fbIngestionService
+      .adminMe({ skipAuthRedirect: true })
+      .then((res) => {
+        if (!active) return;
+        if (
+          res?.user &&
+          (res.user.role === 'admin' || res.user.role === 'superadmin')
+        ) {
+          const refreshed: AdminSession = {
+            user: res.user,
+            authToken: stored.authToken,
+          };
+          saveAdminSession(refreshed);
+          setSession(refreshed);
+        } else {
+          handleLogout('Session invalide.');
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        if ((err as { status?: number })?.status === 401 || (err as { status?: number })?.status === 403) {
+          handleLogout('Session expirée. Veuillez vous reconnecter.');
+        }
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [handleLogout]);
 
   const scheduleToastAutoDismiss = useCallback((id: string, ms: number) => {
     const existingTimer = toastTimersRef.current.get(id);
@@ -233,10 +326,11 @@ export default function AdminScraperPage() {
     };
   }, []);
 
-  // Optimistic sequence tracking for Config & Groups so rapid clicks never revert or race
   const serverConfigRef = useRef<FbIngestionConfig | null>(null);
   const configSeqRef = useRef(0);
-  const configFieldSeqRef = useRef<Partial<Record<keyof FbIngestionConfig, number>>>({});
+  const configFieldSeqRef = useRef<
+    Partial<Record<keyof FbIngestionConfig, number>>
+  >({});
   const configInFlightCountRef = useRef(0);
 
   const serverGroupsRef = useRef<Map<string, FbGroupTarget>>(new Map());
@@ -251,19 +345,15 @@ export default function AdminScraperPage() {
   const autoSyncIntervalSec = runActive
     ? 2
     : config?.isLive
-    ? config.schedulerDiagnostics?.secondsUntilNextRun !== null &&
-      config.schedulerDiagnostics?.secondsUntilNextRun !== undefined &&
-      config.schedulerDiagnostics.secondsUntilNextRun <= 25
-      ? 3
-      : 10
-    : 30;
+      ? config.schedulerDiagnostics?.secondsUntilNextRun !== null &&
+        config.schedulerDiagnostics?.secondsUntilNextRun !== undefined &&
+        config.schedulerDiagnostics.secondsUntilNextRun <= 25
+        ? 3
+        : 10
+      : 30;
 
   const backfillActive = backfillJob?.status === 'running';
   const displayedSummary = lastSummary || config?.lastRunSummary || null;
-
-  useEffect(() => {
-    initializeUser();
-  }, [initializeUser]);
 
   const syncServerGroupsSnapshot = useCallback((grp: FbGroupTarget[]) => {
     const nextMap = new Map<string, FbGroupTarget>();
@@ -290,7 +380,8 @@ export default function AdminScraperPage() {
         serverConfigRef.current = cfg;
         hasLoadedConfigRef.current = true;
         wasRunActiveRef.current =
-          cfg.lastPollStatus === 'running' || cfg.lastPollStatus === 'importing_snapshot';
+          cfg.lastPollStatus === 'running' ||
+          cfg.lastPollStatus === 'importing_snapshot';
         lastKnownFinishedAtRef.current = cfg.lastPollFinishedAt || null;
         setConfig(cfg);
         if (cfg.lastPollStatus === 'importing_snapshot') {
@@ -336,12 +427,14 @@ export default function AdminScraperPage() {
   );
 
   useEffect(() => {
+    if (authChecking) return;
     let active = true;
     const init = async () => {
       if (!userId || !isAdmin) {
         if (active) setLoading(false);
         return;
       }
+      setLoading(true);
       try {
         const [cfg, grp, mat] = await Promise.all([
           fbIngestionService.getConfig(userId),
@@ -352,7 +445,8 @@ export default function AdminScraperPage() {
         serverConfigRef.current = cfg;
         hasLoadedConfigRef.current = true;
         wasRunActiveRef.current =
-          cfg.lastPollStatus === 'running' || cfg.lastPollStatus === 'importing_snapshot';
+          cfg.lastPollStatus === 'running' ||
+          cfg.lastPollStatus === 'importing_snapshot';
         lastKnownFinishedAtRef.current = cfg.lastPollFinishedAt || null;
         setConfig(cfg);
         if (cfg.lastPollStatus === 'importing_snapshot') {
@@ -396,7 +490,7 @@ export default function AdminScraperPage() {
     return () => {
       active = false;
     };
-  }, [userId, isAdmin, pushToast, syncServerGroupsSnapshot]);
+  }, [authChecking, userId, isAdmin, pushToast, syncServerGroupsSnapshot]);
 
   const pollRunStatusNow = useCallback(async () => {
     if (!userId || !isAdmin) return;
@@ -412,21 +506,26 @@ export default function AdminScraperPage() {
       }
       setConfig((prev) => {
         if (!prev) return cfg;
-        // Preserve any optimistic config toggle made concurrently
         const merged = { ...cfg };
-        (Object.keys(configFieldSeqRef.current) as Array<keyof FbIngestionConfig>).forEach(
-          (k) => {
-            if ((configFieldSeqRef.current[k] || 0) > 0 && configInFlightCountRef.current > 0) {
-              (merged as Record<string, unknown>)[k] = prev[k];
-            }
-          },
-        );
+        (
+          Object.keys(configFieldSeqRef.current) as Array<
+            keyof FbIngestionConfig
+          >
+        ).forEach((k) => {
+          if (
+            (configFieldSeqRef.current[k] || 0) > 0 &&
+            configInFlightCountRef.current > 0
+          ) {
+            (merged as Record<string, unknown>)[k] = prev[k];
+          }
+        });
         return merged;
       });
 
       const wasActive = wasRunActiveRef.current;
       const stillRunning =
-        cfg.lastPollStatus === 'running' || cfg.lastPollStatus === 'importing_snapshot';
+        cfg.lastPollStatus === 'running' ||
+        cfg.lastPollStatus === 'importing_snapshot';
       wasRunActiveRef.current = stillRunning;
 
       if (!wasActive && stillRunning) {
@@ -435,8 +534,8 @@ export default function AdminScraperPage() {
           cfg.lastPollStatus === 'importing_snapshot'
             ? 'Import snapshot démarré'
             : cfg.lastRunTrigger === 'scheduled'
-            ? 'Collecte automatique démarrée'
-            : 'Collecte démarrée';
+              ? 'Collecte automatique démarrée'
+              : 'Collecte démarrée';
         pushToast(
           {
             kind: 'ok',
@@ -455,7 +554,11 @@ export default function AdminScraperPage() {
         Boolean(cfg.lastPollFinishedAt) &&
         cfg.lastPollFinishedAt !== lastKnownFinishedAtRef.current;
 
-      if ((wasActive || newRemoteFinishDetected) && !stillRunning && !isPollingCompletionRef.current) {
+      if (
+        (wasActive || newRemoteFinishDetected) &&
+        !stillRunning &&
+        !isPollingCompletionRef.current
+      ) {
         isPollingCompletionRef.current = true;
         lastKnownFinishedAtRef.current = cfg.lastPollFinishedAt || null;
         setIsCancellingRun(false);
@@ -477,11 +580,22 @@ export default function AdminScraperPage() {
 
         if (cfg.lastPollPhase === 'cancelled') {
           const msg = cfg.lastPollMessage || 'Collecte annulée.';
-          setRunOutcomeCard({ status: 'cancelled', message: msg, elapsedSec: runDurationSec });
+          setRunOutcomeCard({
+            status: 'cancelled',
+            message: msg,
+            elapsedSec: runDurationSec,
+          });
           pushToast({ kind: 'warn', title: 'Opération annulée', text: msg });
         } else if (cfg.lastPollStatus === 'error') {
-          const msg = cfg.lastError || cfg.lastPollMessage || 'Erreur lors de la collecte Facebook.';
-          setRunOutcomeCard({ status: 'error', message: msg, elapsedSec: runDurationSec });
+          const msg =
+            cfg.lastError ||
+            cfg.lastPollMessage ||
+            'Erreur lors de la collecte Facebook.';
+          setRunOutcomeCard({
+            status: 'error',
+            message: msg,
+            elapsedSec: runDurationSec,
+          });
           pushToast({ kind: 'err', title: 'Échec de la collecte', text: msg });
         } else if (cfg.lastRunSummary) {
           const warnCount = cfg.lastRunSummary.errors?.length || 0;
@@ -497,12 +611,21 @@ export default function AdminScraperPage() {
           });
           pushToast({
             kind: warnCount > 0 ? 'warn' : 'ok',
-            title: warnCount > 0 ? 'Collecte terminée (avec avertissements)' : 'Collecte terminée',
+            title:
+              warnCount > 0
+                ? 'Collecte terminée (avec avertissements)'
+                : 'Collecte terminée',
             text: msg,
           });
         } else {
-          const msg = cfg.lastPollMessage || 'Collecte terminée. Groupes et file mis à jour.';
-          setRunOutcomeCard({ status: 'completed', message: msg, elapsedSec: runDurationSec });
+          const msg =
+            cfg.lastPollMessage ||
+            'Collecte terminée. Groupes et file mis à jour.';
+          setRunOutcomeCard({
+            status: 'completed',
+            message: msg,
+            elapsedSec: runDurationSec,
+          });
           pushToast({ kind: 'ok', title: 'Collecte terminée', text: msg });
         }
 
@@ -521,7 +644,6 @@ export default function AdminScraperPage() {
     }
   }, [userId, isAdmin, loadAll, pushToast]);
 
-  // Continuous adaptive polling: 2s while running, 3s near cycle boundary, 10s while LIVE idle, 30s while paused
   const hasConfig = Boolean(config);
   useEffect(() => {
     if (!userId || !isAdmin || !hasConfig) return;
@@ -565,7 +687,8 @@ export default function AdminScraperPage() {
           const msg = job.message || 'Migration annulée.';
           pushToast({ kind: 'warn', title: 'Migration annulée', text: msg });
         } else if (job.status === 'error') {
-          const msg = job.lastError || job.message || 'Erreur durant la migration.';
+          const msg =
+            job.lastError || job.message || 'Erreur durant la migration.';
           pushToast({ kind: 'err', title: 'Erreur de migration', text: msg });
         }
 
@@ -582,7 +705,6 @@ export default function AdminScraperPage() {
     }
   }, [userId, isAdmin, pushToast]);
 
-  // Live poll every 1.5 seconds whenever a Shadow User migration is running
   useEffect(() => {
     if (!userId || !isAdmin || !backfillActive) return;
     backfillPollFailuresRef.current = 0;
@@ -595,7 +717,6 @@ export default function AdminScraperPage() {
     return () => clearInterval(intervalId);
   }, [userId, isAdmin, backfillActive, pollBackfillStatusNow]);
 
-  // Optimistic, race-safe config update (toggles, selects, error dismiss)
   const updateConfigPatch = useCallback(
     async (patch: Parameters<typeof fbIngestionService.updateConfig>[1]) => {
       if (!userId) return;
@@ -606,7 +727,6 @@ export default function AdminScraperPage() {
         configFieldSeqRef.current[k] = seq;
       });
 
-      // Immediate UI update
       setConfig((prev) => (prev ? { ...prev, ...patch } : prev));
       configInFlightCountRef.current += 1;
       setSyncingConfig(true);
@@ -617,14 +737,14 @@ export default function AdminScraperPage() {
             ? 'Mode LIVE activé'
             : 'Scraper en PAUSE'
           : typeof patch.onlyActiveHours === 'boolean'
-          ? patch.onlyActiveHours
-            ? 'Heures actives activées'
-            : 'Mode 24h/24 activé'
-          : typeof patch.autoApproveEnabled === 'boolean'
-          ? patch.autoApproveEnabled
-            ? 'Auto-publication IA activée'
-            : 'Auto-publication IA désactivée'
-          : 'Configuration enregistrée';
+            ? patch.onlyActiveHours
+              ? 'Heures actives activées'
+              : 'Mode 24h/24 activé'
+            : typeof patch.autoApproveEnabled === 'boolean'
+              ? patch.autoApproveEnabled
+                ? 'Auto-publication IA activée'
+                : 'Auto-publication IA désactivée'
+              : 'Configuration enregistrée';
 
       try {
         const updated = await fbIngestionService.updateConfig(userId, patch);
@@ -633,13 +753,15 @@ export default function AdminScraperPage() {
         setConfig((prev) => {
           if (!prev) return updated;
           const merged = { ...updated };
-          (Object.keys(configFieldSeqRef.current) as Array<keyof FbIngestionConfig>).forEach(
-            (k) => {
-              if ((configFieldSeqRef.current[k] || 0) > seq) {
-                (merged as Record<string, unknown>)[k] = prev[k];
-              }
-            },
-          );
+          (
+            Object.keys(configFieldSeqRef.current) as Array<
+              keyof FbIngestionConfig
+            >
+          ).forEach((k) => {
+            if ((configFieldSeqRef.current[k] || 0) > seq) {
+              (merged as Record<string, unknown>)[k] = prev[k];
+            }
+          });
           return merged;
         });
 
@@ -650,12 +772,15 @@ export default function AdminScraperPage() {
               ? 'Surveillance automatique démarrée.'
               : '0 crédit consommé en pause.'
             : typeof patch.onlyActiveHours === 'boolean'
-            ? patch.onlyActiveHours
-              ? `Actif de ${updated.activeHourStart}h à ${updated.activeHourEnd}h (UTC+3).`
-              : 'Collecte autorisée 24h/24.'
-            : 'Préférence appliquée.';
+              ? patch.onlyActiveHours
+                ? `Actif de ${updated.activeHourStart}h à ${updated.activeHourEnd}h (UTC+3).`
+                : 'Collecte autorisée 24h/24.'
+              : 'Préférence appliquée.';
 
-        pushToast({ id: 'config-sync', kind: 'ok', title: toastTitle, text: msg }, 3000);
+        pushToast(
+          { id: 'config-sync', kind: 'ok', title: toastTitle, text: msg },
+          3000,
+        );
       } catch (err) {
         const msg = (err as Error).message;
         const fallback = serverConfigRef.current;
@@ -678,7 +803,10 @@ export default function AdminScraperPage() {
           text: msg,
         });
       } finally {
-        configInFlightCountRef.current = Math.max(0, configInFlightCountRef.current - 1);
+        configInFlightCountRef.current = Math.max(
+          0,
+          configInFlightCountRef.current - 1,
+        );
         if (configInFlightCountRef.current === 0) {
           setSyncingConfig(false);
         }
@@ -687,7 +815,6 @@ export default function AdminScraperPage() {
     [userId, pushToast],
   );
 
-  // Optimistic, race-safe group update shared between Groups tab & Matrix tab
   const handleUpdateGroupOptimistic = useCallback(
     async (
       groupId: string,
@@ -713,11 +840,13 @@ export default function AdminScraperPage() {
         return next;
       });
 
-      // Immediate UI update on both groups and matrix
       setGroups((prev) =>
         prev.map((g) => (g.groupId === groupId ? { ...g, ...patch } : g)),
       );
-      if (typeof patch.isActive === 'boolean' || typeof patch.name === 'string') {
+      if (
+        typeof patch.isActive === 'boolean' ||
+        typeof patch.name === 'string'
+      ) {
         setMatrix((prev) =>
           prev.map((m) =>
             m.groupId === groupId
@@ -726,7 +855,9 @@ export default function AdminScraperPage() {
                   ...(typeof patch.isActive === 'boolean'
                     ? { isActive: patch.isActive }
                     : {}),
-                  ...(typeof patch.name === 'string' ? { name: patch.name } : {}),
+                  ...(typeof patch.name === 'string'
+                    ? { name: patch.name }
+                    : {}),
                 }
               : m,
           ),
@@ -734,20 +865,31 @@ export default function AdminScraperPage() {
       }
 
       try {
-        const updated = await fbIngestionService.updateGroup(userId, groupId, patch);
+        const updated = await fbIngestionService.updateGroup(
+          userId,
+          groupId,
+          patch,
+        );
         serverGroupsRef.current.set(groupId, updated);
 
         setGroups((prev) =>
           prev.map((g) => {
             if (g.groupId !== groupId) return g;
             const merged = { ...updated };
-            (['name', 'isActive', 'scrapeLimitPer30Min', 'fbActivityNote'] as const).forEach(
-              (k) => {
-                if ((groupFieldSeqRef.current.get(`${groupId}:${k}`) || 0) > seq) {
-                  (merged as Record<string, unknown>)[k] = g[k];
-                }
-              },
-            );
+            (
+              [
+                'name',
+                'isActive',
+                'scrapeLimitPer30Min',
+                'fbActivityNote',
+              ] as const
+            ).forEach((k) => {
+              if (
+                (groupFieldSeqRef.current.get(`${groupId}:${k}`) || 0) > seq
+              ) {
+                (merged as Record<string, unknown>)[k] = g[k];
+              }
+            });
             return merged;
           }),
         );
@@ -755,8 +897,10 @@ export default function AdminScraperPage() {
         setMatrix((prev) =>
           prev.map((m) => {
             if (m.groupId !== groupId) return m;
-            const activeSeq = groupFieldSeqRef.current.get(`${groupId}:isActive`) || 0;
-            const nameSeq = groupFieldSeqRef.current.get(`${groupId}:name`) || 0;
+            const activeSeq =
+              groupFieldSeqRef.current.get(`${groupId}:isActive`) || 0;
+            const nameSeq =
+              groupFieldSeqRef.current.get(`${groupId}:name`) || 0;
             return {
               ...m,
               isActive: activeSeq > seq ? m.isActive : updated.isActive,
@@ -773,7 +917,10 @@ export default function AdminScraperPage() {
               if (g.groupId !== groupId) return g;
               const reverted = { ...g };
               patchKeys.forEach((k) => {
-                if (groupFieldSeqRef.current.get(`${groupId}:${String(k)}`) === seq) {
+                if (
+                  groupFieldSeqRef.current.get(`${groupId}:${String(k)}`) ===
+                  seq
+                ) {
                   (reverted as Record<string, unknown>)[k] = fallback[k];
                 }
               });
@@ -806,7 +953,10 @@ export default function AdminScraperPage() {
           text: msg,
         });
       } finally {
-        const nextCount = Math.max(0, (groupInFlightCountRef.current.get(groupId) || 1) - 1);
+        const nextCount = Math.max(
+          0,
+          (groupInFlightCountRef.current.get(groupId) || 1) - 1,
+        );
         if (nextCount === 0) {
           groupInFlightCountRef.current.delete(groupId);
           setSyncingGroupIds((prev) => {
@@ -881,7 +1031,10 @@ export default function AdminScraperPage() {
   const handleGroupAdded = useCallback(
     (created: FbGroupTarget) => {
       serverGroupsRef.current.set(created.groupId, created);
-      setGroups((prev) => [created, ...prev.filter((g) => g.groupId !== created.groupId)]);
+      setGroups((prev) => [
+        created,
+        ...prev.filter((g) => g.groupId !== created.groupId),
+      ]);
       setMatrix((prev) => [
         {
           groupId: created.groupId,
@@ -922,8 +1075,14 @@ export default function AdminScraperPage() {
           g.groupId === groupId
             ? {
                 ...g,
-                approvedCount: Math.max(0, g.approvedCount + (delta.approvedCount || 0)),
-                rejectedCount: Math.max(0, g.rejectedCount + (delta.rejectedCount || 0)),
+                approvedCount: Math.max(
+                  0,
+                  g.approvedCount + (delta.approvedCount || 0),
+                ),
+                rejectedCount: Math.max(
+                  0,
+                  g.rejectedCount + (delta.rejectedCount || 0),
+                ),
               }
             : g,
         ),
@@ -934,7 +1093,10 @@ export default function AdminScraperPage() {
             m.groupId === groupId
               ? {
                   ...m,
-                  approvedCount: Math.max(0, m.approvedCount + (delta.approvedCount || 0)),
+                  approvedCount: Math.max(
+                    0,
+                    m.approvedCount + (delta.approvedCount || 0),
+                  ),
                 }
               : m,
           ),
@@ -945,7 +1107,10 @@ export default function AdminScraperPage() {
   );
 
   const startOptimisticRun = useCallback(
-    async (mode: 'scrape' | 'snapshot', opts?: { groupIds?: string[]; groupName?: string; snapshotId?: string }) => {
+    async (
+      mode: 'scrape' | 'snapshot',
+      opts?: { groupIds?: string[]; groupName?: string; snapshotId?: string },
+    ) => {
       if (!userId || runActive) return;
       const prevConfig = config;
       const startedAtIso = new Date().toISOString();
@@ -958,9 +1123,12 @@ export default function AdminScraperPage() {
         prev
           ? {
               ...prev,
-              lastPollStatus: mode === 'snapshot' ? 'importing_snapshot' : 'running',
+              lastPollStatus:
+                mode === 'snapshot' ? 'importing_snapshot' : 'running',
               lastPollPhase:
-                mode === 'snapshot' ? 'downloading_snapshot' : 'triggering_brightdata',
+                mode === 'snapshot'
+                  ? 'downloading_snapshot'
+                  : 'triggering_brightdata',
               lastPollStartedAt: startedAtIso,
               lastPollFinishedAt: null,
               lastSnapshotId: opts?.snapshotId || prev.lastSnapshotId,
@@ -968,9 +1136,14 @@ export default function AdminScraperPage() {
                 mode === 'snapshot'
                   ? `Démarrage de l'import ${opts?.snapshotId || ''}...`
                   : opts?.groupName
-                  ? `Démarrage collecte pour « ${opts.groupName} »...`
-                  : 'Démarrage de la collecte sur le serveur...',
-              lastRunProgress: { current: 4, total: 100, percent: 4, unit: 'percent' },
+                    ? `Démarrage collecte pour « ${opts.groupName} »...`
+                    : 'Démarrage de la collecte sur le serveur...',
+              lastRunProgress: {
+                current: 4,
+                total: 100,
+                percent: 4,
+                unit: 'percent',
+              },
             }
           : prev,
       );
@@ -978,20 +1151,26 @@ export default function AdminScraperPage() {
       try {
         const res =
           mode === 'snapshot'
-            ? await fbIngestionService.startImportSnapshot(userId, opts?.snapshotId || '')
+            ? await fbIngestionService.startImportSnapshot(
+                userId,
+                opts?.snapshotId || '',
+              )
             : await fbIngestionService.startRunNow(userId, opts?.groupIds);
 
         const msg =
           mode === 'snapshot'
             ? `Import du snapshot ${res.snapshotId || opts?.snapshotId} démarré en arrière-plan...`
             : opts?.groupName
-            ? `Collecte démarrée pour « ${opts.groupName} ». Suivi en temps réel actif...`
-            : `Collecte lancée sur ${res.groupsCount ?? 'les'} groupe(s) actif(s).`;
+              ? `Collecte démarrée pour « ${opts.groupName} ». Suivi en temps réel actif...`
+              : `Collecte lancée sur ${res.groupsCount ?? 'les'} groupe(s) actif(s).`;
 
         pushToast(
           {
             kind: 'ok',
-            title: mode === 'snapshot' ? 'Import Snapshot démarré' : 'Collecte démarrée',
+            title:
+              mode === 'snapshot'
+                ? 'Import Snapshot démarré'
+                : 'Collecte démarrée',
             text: msg,
           },
           4500,
@@ -1001,7 +1180,8 @@ export default function AdminScraperPage() {
         serverConfigRef.current = cfg;
         hasLoadedConfigRef.current = true;
         wasRunActiveRef.current =
-          cfg.lastPollStatus === 'running' || cfg.lastPollStatus === 'importing_snapshot';
+          cfg.lastPollStatus === 'running' ||
+          cfg.lastPollStatus === 'importing_snapshot';
         lastKnownFinishedAtRef.current = cfg.lastPollFinishedAt || null;
         setConfig(cfg);
         if (cfg.lastPollStatus === 'importing_snapshot') {
@@ -1022,7 +1202,10 @@ export default function AdminScraperPage() {
         setRunOutcomeCard({ status: 'error', message: msg });
         pushToast({
           kind: 'err',
-          title: mode === 'snapshot' ? 'Échec lancement import' : 'Impossible de lancer le scraper',
+          title:
+            mode === 'snapshot'
+              ? 'Échec lancement import'
+              : 'Impossible de lancer le scraper',
           text: msg,
         });
       }
@@ -1042,7 +1225,10 @@ export default function AdminScraperPage() {
 
   const handleStartSingleGroupRun = useCallback(
     (g: FbGroupTarget) =>
-      startOptimisticRun('scrape', { groupIds: [g.groupId], groupName: g.name }),
+      startOptimisticRun('scrape', {
+        groupIds: [g.groupId],
+        groupName: g.name,
+      }),
     [startOptimisticRun],
   );
 
@@ -1074,7 +1260,10 @@ export default function AdminScraperPage() {
       if (!userId || recoveringSnapshotId || runActive) return;
       setRecoveringSnapshotId(snapshotId);
       try {
-        const res = await fbIngestionService.recoverPendingSnapshot(userId, snapshotId);
+        const res = await fbIngestionService.recoverPendingSnapshot(
+          userId,
+          snapshotId,
+        );
         if (res.action === 'importing') {
           setLaunchingMode('snapshot');
           wasRunActiveRef.current = true;
@@ -1124,7 +1313,10 @@ export default function AdminScraperPage() {
     async (snapshotId: string) => {
       if (!userId) return;
       try {
-        const cfg = await fbIngestionService.dismissPendingSnapshot(userId, snapshotId);
+        const cfg = await fbIngestionService.dismissPendingSnapshot(
+          userId,
+          snapshotId,
+        );
         serverConfigRef.current = cfg;
         setConfig(cfg);
         pushToast(
@@ -1179,7 +1371,9 @@ export default function AdminScraperPage() {
       pushToast(
         {
           kind: 'ok',
-          title: res.alreadyRunning ? 'Migration déjà en cours' : 'Migration démarrée',
+          title: res.alreadyRunning
+            ? 'Migration déjà en cours'
+            : 'Migration démarrée',
           text:
             res.job.message ||
             'Analyse des annonces et upload des avatars sur GCS en arrière-plan...',
@@ -1187,7 +1381,8 @@ export default function AdminScraperPage() {
         4500,
       );
     } catch (err) {
-      const msg = (err as Error).message || 'Erreur lors du démarrage de la migration.';
+      const msg =
+        (err as Error).message || 'Erreur lors du démarrage de la migration.';
       setBackfillJob({
         status: 'error',
         phase: 'error',
@@ -1222,7 +1417,11 @@ export default function AdminScraperPage() {
         pushToast({ kind: 'warn', title: 'Migration annulée', text: msg });
       }
     } catch (err) {
-      pushToast({ kind: 'err', title: 'Erreur annulation', text: (err as Error).message });
+      pushToast({
+        kind: 'err',
+        title: 'Erreur annulation',
+        text: (err as Error).message,
+      });
     } finally {
       setIsCancellingBackfill(false);
     }
@@ -1233,14 +1432,24 @@ export default function AdminScraperPage() {
     setLoginError(null);
     setLoginBusy(true);
     try {
-      const res = await fbIngestionService.adminLogin(loginIdentifier, loginPassword);
-      setUser(res);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('user', JSON.stringify(res));
+      const res = await fbIngestionService.adminLogin(
+        loginIdentifier,
+        loginPassword,
+      );
+      if (!res?.authToken || !res?.user?._id) {
+        throw new Error('Réponse de connexion administrateur incomplète');
       }
+      const nextSession: AdminSession = {
+        user: res.user,
+        authToken: res.authToken,
+      };
+      saveAdminSession(nextSession);
+      setSession(nextSession);
       setLoginPassword('');
     } catch (err) {
-      setLoginError((err as Error).message || 'Identifiants administrateur invalides');
+      setLoginError(
+        (err as Error).message || 'Identifiants administrateur invalides',
+      );
     } finally {
       setLoginBusy(false);
     }
@@ -1262,7 +1471,8 @@ export default function AdminScraperPage() {
   );
 
   const handleOriginsError = useCallback(
-    (msg: string) => pushToast({ kind: 'err', title: 'Erreur Origines', text: msg }),
+    (msg: string) =>
+      pushToast({ kind: 'err', title: 'Erreur Origines', text: msg }),
     [pushToast],
   );
 
@@ -1279,19 +1489,31 @@ export default function AdminScraperPage() {
     setShowBackfillCard(false);
   }, []);
 
-  if (!loading && (!currentUser || !isAdmin)) {
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#F5F5F7] dark:bg-zinc-950 flex items-center justify-center">
+        <div className="inline-flex items-center gap-2 text-sm text-zinc-500">
+          <Loader2 className="w-5 h-5 animate-spin text-brand-green" />
+          Vérification de la session administrateur...
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser || !isAdmin) {
     return (
       <div className="min-h-screen bg-[#F5F5F7] dark:bg-zinc-950">
-        <Header />
-        <div className="max-w-md mx-auto px-4 pt-28 pb-16">
+        <AdminHeader user={null} onLogout={() => handleLogout()} />
+        <div className="max-w-md mx-auto px-4 pt-16 pb-16">
           <div className="bg-white dark:bg-zinc-900 rounded-[2rem] p-8 border border-zinc-200/80 dark:border-zinc-800 space-y-5 shadow-sm">
             <div className="text-center space-y-2">
               <ShieldAlert className="w-11 h-11 text-brand-green mx-auto" />
               <h1 className="text-xl font-bold text-zinc-900 dark:text-white">
-                Connexion Administrateur
+                Portail Administrateur Privé
               </h1>
               <p className="text-xs text-zinc-500">
-                Connectez-vous avec votre numéro de téléphone ou email administrateur pour accéder au scraper Facebook et à la validation.
+                Application réservée à l&apos;équipe TranoGasy. Authentifiez-vous
+                pour piloter le scraper Facebook 24/7 et la validation.
               </p>
             </div>
 
@@ -1309,6 +1531,7 @@ export default function AdminScraperPage() {
                 <input
                   type="text"
                   required
+                  autoComplete="username"
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
                   placeholder="0340000001 ou admin@tranogasy.mg"
@@ -1323,6 +1546,7 @@ export default function AdminScraperPage() {
                 <input
                   type="password"
                   required
+                  autoComplete="current-password"
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
                   placeholder="••••••••••••"
@@ -1343,15 +1567,6 @@ export default function AdminScraperPage() {
                 Se connecter à l&apos;administration
               </button>
             </form>
-
-            <div className="flex justify-center gap-4 pt-2 text-xs text-zinc-500">
-              <Link href="/account" className="hover:underline">
-                Mon compte
-              </Link>
-              <Link href="/" className="hover:underline">
-                Accueil
-              </Link>
-            </div>
           </div>
         </div>
       </div>
@@ -1360,9 +1575,9 @@ export default function AdminScraperPage() {
 
   return (
     <div className="min-h-screen bg-[#F5F5F7] dark:bg-zinc-950 pb-20">
-      <Header />
+      <AdminHeader user={currentUser} onLogout={() => handleLogout()} />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:pr-24 pt-24 space-y-6">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
         {/* Top Master Control Bar */}
         <section
           ref={controlBarRef}
@@ -1370,12 +1585,6 @@ export default function AdminScraperPage() {
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
-              <Link
-                href="/account"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> Retour au compte
-              </Link>
               <div className="flex items-center gap-3">
                 <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">
                   Administration Ingestion Facebook
@@ -1390,7 +1599,9 @@ export default function AdminScraperPage() {
                   >
                     <span
                       className={`w-2 h-2 rounded-full ${
-                        config.isLive ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'
+                        config.isLive
+                          ? 'bg-emerald-500 animate-pulse'
+                          : 'bg-zinc-400'
                       }`}
                     />
                     {config.isLive ? 'LIVE (Actif)' : 'EN PAUSE'}
@@ -1403,7 +1614,9 @@ export default function AdminScraperPage() {
                 )}
               </div>
               <p className="text-xs text-zinc-500">
-                Contrôlez la collecte Bright Data, le filtrage IA Gemini, le stock d&apos;images GCS et la validation humaine rapide avant mise en ligne.
+                Contrôlez la collecte Bright Data, le filtrage IA Gemini, le stock
+                d&apos;images GCS et la validation humaine rapide avant mise en
+                ligne.
               </p>
             </div>
 
@@ -1411,14 +1624,20 @@ export default function AdminScraperPage() {
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => void updateConfigPatch({ isLive: !config.isLive })}
+                  onClick={() =>
+                    void updateConfigPatch({ isLive: !config.isLive })
+                  }
                   className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold shadow-sm transition-colors duration-150 cursor-pointer ${
                     config.isLive
                       ? 'bg-amber-500 text-white hover:bg-amber-600'
                       : 'bg-brand-green text-white hover:opacity-95'
                   }`}
                 >
-                  {config.isLive ? <Pause className="w-4 h-4" /> : <Power className="w-4 h-4" />}
+                  {config.isLive ? (
+                    <Pause className="w-4 h-4" />
+                  ) : (
+                    <Power className="w-4 h-4" />
+                  )}
                   {config.isLive ? 'Mettre en PAUSE' : 'Activer en LIVE'}
                 </button>
 
@@ -1481,11 +1700,15 @@ export default function AdminScraperPage() {
                 <select
                   value={config.pollIntervalMinutes}
                   onChange={(e) =>
-                    void updateConfigPatch({ pollIntervalMinutes: Number(e.target.value) })
+                    void updateConfigPatch({
+                      pollIntervalMinutes: Number(e.target.value),
+                    })
                   }
                   className="w-full px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-semibold"
                 >
-                  <option value={10}>Toutes les 10 minutes (Ultra-réactif)</option>
+                  <option value={10}>
+                    Toutes les 10 minutes (Ultra-réactif)
+                  </option>
                   <option value={15}>Toutes les 15 minutes</option>
                   <option value={30}>Toutes les 30 minutes (Équilibré)</option>
                   <option value={60}>Toutes les 60 minutes (Économie)</option>
@@ -1494,11 +1717,14 @@ export default function AdminScraperPage() {
 
               <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40">
                 <label className="block font-semibold text-zinc-500 mb-1 flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 text-brand-green" /> Modèle Gemini
+                  <Sparkles className="w-3.5 h-3.5 text-brand-green" /> Modèle
+                  Gemini
                 </label>
                 <select
                   value={config.geminiModel}
-                  onChange={(e) => void updateConfigPatch({ geminiModel: e.target.value })}
+                  onChange={(e) =>
+                    void updateConfigPatch({ geminiModel: e.target.value })
+                  }
                   className="w-full px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-semibold"
                 >
                   {GEMINI_MODELS.map((m) => (
@@ -1512,14 +1738,17 @@ export default function AdminScraperPage() {
               <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40 flex flex-col justify-between">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-zinc-500">
-                    Heures actives Tana ({config.activeHourStart}h–{config.activeHourEnd}h)
+                    Heures actives Tana ({config.activeHourStart}h–
+                    {config.activeHourEnd}h)
                   </span>
                   <AsyncToggleSwitch
                     checked={config.onlyActiveHours}
                     size="sm"
                     label="Activer la collecte uniquement pendant les heures actives de Tana"
                     onToggle={() =>
-                      void updateConfigPatch({ onlyActiveHours: !config.onlyActiveHours })
+                      void updateConfigPatch({
+                        onlyActiveHours: !config.onlyActiveHours,
+                      })
                     }
                   />
                 </div>
@@ -1589,7 +1818,8 @@ export default function AdminScraperPage() {
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Publie automatiquement les annonces complètes (téléphone, photo, Fokontany fiable et score suffisant).
+                    Publie automatiquement les annonces complètes (téléphone,
+                    photo, Fokontany fiable et score suffisant).
                   </p>
                 </div>
               </div>
@@ -1629,7 +1859,8 @@ export default function AdminScraperPage() {
                   title="Auto-publier aussi les annonces complètes sans prix explicite en affichant l'Estimation TranoGasy"
                 >
                   <span>
-                    {(config.autoApproveAllowEstimatedPrice ?? true) ? '✓' : '○'} Inclure Prix Estimé IA
+                    {(config.autoApproveAllowEstimatedPrice ?? true) ? '✓' : '○'}{' '}
+                    Inclure Prix Estimé IA
                   </span>
                 </button>
 
@@ -1658,19 +1889,28 @@ export default function AdminScraperPage() {
                 isRefreshing={isRefreshing}
                 recoveringSnapshotId={recoveringSnapshotId}
                 autoSyncIntervalSec={autoSyncIntervalSec}
-                onToggleLive={() => void updateConfigPatch({ isLive: !config.isLive })}
+                onToggleLive={() =>
+                  void updateConfigPatch({ isLive: !config.isLive })
+                }
                 onRunNow={() => void handleRunActiveGroups()}
                 onOpenGroupsTab={() => selectTab('groups')}
                 onSelectSnapshotId={(id) => {
                   setSnapshotInput(id);
-                  pushToast({
-                    kind: 'ok',
-                    title: 'Snapshot prêt à importer',
-                    text: `${id} sélectionné dans le champ d'import gratuit.`,
-                  }, 3000);
+                  pushToast(
+                    {
+                      kind: 'ok',
+                      title: 'Snapshot prêt à importer',
+                      text: `${id} sélectionné dans le champ d'import gratuit.`,
+                    },
+                    3000,
+                  );
                 }}
-                onRecoverPendingSnapshot={(id) => void handleRecoverPendingSnapshot(id)}
-                onDismissPendingSnapshot={(id) => void handleDismissPendingSnapshot(id)}
+                onRecoverPendingSnapshot={(id) =>
+                  void handleRecoverPendingSnapshot(id)
+                }
+                onDismissPendingSnapshot={(id) =>
+                  void handleDismissPendingSnapshot(id)
+                }
                 onRefreshNow={() => void pollRunStatusNow()}
               />
 
@@ -1680,10 +1920,14 @@ export default function AdminScraperPage() {
                     config.lastPollStatus === 'importing_snapshot' ||
                     launchingMode === 'snapshot'
                       ? `Import Snapshot Bright Data${
-                          config.lastSnapshotId ? ` (${config.lastSnapshotId})` : ''
+                          config.lastSnapshotId
+                            ? ` (${config.lastSnapshotId})`
+                            : ''
                         }`
                       : `Collecte Scraper Facebook${
-                          config.lastSnapshotId ? ` (${config.lastSnapshotId})` : ''
+                          config.lastSnapshotId
+                            ? ` (${config.lastSnapshotId})`
+                            : ''
                         }`
                   }
                   status="running"
@@ -1693,7 +1937,9 @@ export default function AdminScraperPage() {
                     config.lastRunProgress?.percent ??
                     (config.lastRunProgress && config.lastRunProgress.total > 0
                       ? Math.round(
-                          (config.lastRunProgress.current / config.lastRunProgress.total) * 100,
+                          (config.lastRunProgress.current /
+                            config.lastRunProgress.total) *
+                            100,
                         )
                       : 6)
                   }
@@ -1702,8 +1948,8 @@ export default function AdminScraperPage() {
                     config.lastRunProgress.total > 0
                       ? `${config.lastRunProgress.current} / ${config.lastRunProgress.total} posts`
                       : config.lastSnapshotId
-                      ? `ID: ${config.lastSnapshotId}`
-                      : null
+                        ? `ID: ${config.lastSnapshotId}`
+                        : null
                   }
                   startedAt={config.lastPollStartedAt}
                   etaSeconds={config.lastRunProgress?.etaSeconds ?? null}
@@ -1730,7 +1976,8 @@ export default function AdminScraperPage() {
                   percent={runOutcomeCard.status === 'completed' ? 100 : 0}
                   elapsedSec={runOutcomeCard.elapsedSec}
                   onRetry={
-                    runOutcomeCard.status === 'error' || runOutcomeCard.status === 'cancelled'
+                    runOutcomeCard.status === 'error' ||
+                    runOutcomeCard.status === 'cancelled'
                       ? () =>
                           void (launchingMode === 'snapshot'
                             ? handleImportSnapshot()
@@ -1787,12 +2034,13 @@ export default function AdminScraperPage() {
             </span>
             {(displayedSummary.autoApprovedCount ?? 0) > 0 && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-green/15 text-brand-green font-bold">
-                <Zap className="w-3 h-3" /> {displayedSummary.autoApprovedCount} auto-publiés
+                <Zap className="w-3 h-3" /> {displayedSummary.autoApprovedCount}{' '}
+                auto-publiés
               </span>
             )}
             <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">
-              {displayedSummary.duplicateSkipped} doublons ({displayedSummary.crossGroupOverlaps}{' '}
-              inter-groupes)
+              {displayedSummary.duplicateSkipped} doublons (
+              {displayedSummary.crossGroupOverlaps} inter-groupes)
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">
               {displayedSummary.landSkipped} terrains ignorés
@@ -1850,7 +2098,8 @@ export default function AdminScraperPage() {
                 : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800'
             }`}
           >
-            <Layers className="w-4 h-4" /> Groupes cibles &amp; Fréquence ({groups.length})
+            <Layers className="w-4 h-4" /> Groupes cibles &amp; Fréquence (
+            {groups.length})
           </button>
 
           <button
@@ -1878,10 +2127,11 @@ export default function AdminScraperPage() {
           </button>
         </div>
 
-        {/* Tab Views (Visited tabs stay mounted so switching is 0ms and preserves unsaved edits) */}
+        {/* Tab Views */}
         {loading || !config ? (
           <div className="py-20 flex items-center justify-center gap-2 text-sm text-zinc-500">
-            <Loader2 className="w-5 h-5 animate-spin text-brand-green" /> Chargement de la console...
+            <Loader2 className="w-5 h-5 animate-spin text-brand-green" />{' '}
+            Chargement de la console...
           </div>
         ) : (
           <>

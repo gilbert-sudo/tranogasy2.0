@@ -1,7 +1,5 @@
-'use client';
-
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import { getPublicSiteUrl } from '@/lib/adminAuth';
 import {
   Search,
   RefreshCw,
@@ -447,13 +445,14 @@ export default function PublishedOriginsTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <Link
-                        href={`/properties/${item._id}`}
+                      <a
+                        href={getPublicSiteUrl(`/properties/${item._id}`)}
                         target="_blank"
+                        rel="noopener noreferrer"
                         className="text-sm font-bold text-zinc-900 dark:text-white hover:text-brand-green transition truncate max-w-md"
                       >
                         {item.title}
-                      </Link>
+                      </a>
                       {displayAmount && (
                         <span className="text-xs font-extrabold text-brand-green">
                           {Number(displayAmount).toLocaleString('fr-FR')} Ar
@@ -473,13 +472,14 @@ export default function PublishedOriginsTab({
                           />
                         )}
                         {item.owner?._id ? (
-                          <Link
-                            href={`/profile/${item.owner._id}`}
+                          <a
+                            href={getPublicSiteUrl(`/profile/${item.owner._id}`)}
                             target="_blank"
+                            rel="noopener noreferrer"
                             className="font-semibold text-zinc-800 dark:text-zinc-200 hover:text-brand-green underline-offset-2 hover:underline"
                           >
                             {publisherName}
-                          </Link>
+                          </a>
                         ) : (
                           <strong className="text-zinc-800 dark:text-zinc-200">
                             {publisherName}

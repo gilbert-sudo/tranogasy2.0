@@ -1,4 +1,5 @@
 import { apiFetch, type FetchOptions } from './api';
+import type { AdminUser } from '@/lib/adminAuth';
 import type { HouseType } from '@/lib/propertyTypes';
 
 export interface FbRunProgress {
@@ -441,28 +442,25 @@ export interface BackfillShadowOwnersResponse {
   avatarsPersisted: number;
 }
 
-function withAdminHeaders(userId: string, options: FetchOptions = {}): FetchOptions {
-  return {
-    ...options,
-    headers: {
-      'x-user-id': userId,
-      ...(options.headers || {}),
-    },
-  };
-}
-
 export const fbIngestionService = {
   adminLogin: (identifier: string, password: string) =>
-    apiFetch<{ message: string; user: Record<string, unknown> }>('/fb-ingestion/admin-login', {
-      method: 'POST',
-      body: JSON.stringify({ identifier, password }),
-    }),
+    apiFetch<{ message: string; user: AdminUser; authToken: string }>(
+      '/fb-ingestion/admin-login',
+      {
+        method: 'POST',
+        skipAuthRedirect: true,
+        body: JSON.stringify({ identifier, password }),
+      },
+    ),
 
-  getConfig: (userId: string, options?: FetchOptions) =>
-    apiFetch<FbIngestionConfig>('/fb-ingestion/config', withAdminHeaders(userId, options)),
+  adminMe: (options?: FetchOptions) =>
+    apiFetch<{ user: AdminUser | null }>('/fb-ingestion/admin-me', options),
+
+  getConfig: (_userId: string, options?: FetchOptions) =>
+    apiFetch<FbIngestionConfig>('/fb-ingestion/config', options),
 
   updateConfig: (
-    userId: string,
+    _userId: string,
     patch: Partial<{
       isLive: boolean;
       pollIntervalMinutes: number;
@@ -476,132 +474,121 @@ export const fbIngestionService = {
       lastError: string | null;
     }>,
   ) =>
-    apiFetch<FbIngestionConfig>(
-      '/fb-ingestion/config',
-      withAdminHeaders(userId, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      }),
-    ),
+    apiFetch<FbIngestionConfig>('/fb-ingestion/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
 
-  listGroups: (userId: string, options?: FetchOptions) =>
-    apiFetch<FbGroupTarget[]>('/fb-ingestion/groups', withAdminHeaders(userId, options)),
+  listGroups: (_userId: string, options?: FetchOptions) =>
+    apiFetch<FbGroupTarget[]>('/fb-ingestion/groups', options),
 
   addGroup: (
-    userId: string,
-    payload: { url: string; name?: string; scrapeLimitPer30Min?: number; isActive?: boolean },
+    _userId: string,
+    payload: {
+      url: string;
+      name?: string;
+      scrapeLimitPer30Min?: number;
+      isActive?: boolean;
+    },
   ) =>
-    apiFetch<FbGroupTarget>(
-      '/fb-ingestion/groups',
-      withAdminHeaders(userId, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }),
-    ),
+    apiFetch<FbGroupTarget>('/fb-ingestion/groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   updateGroup: (
-    userId: string,
+    _userId: string,
     groupId: string,
-    patch: { name?: string; isActive?: boolean; scrapeLimitPer30Min?: number; fbActivityNote?: string },
+    patch: {
+      name?: string;
+      isActive?: boolean;
+      scrapeLimitPer30Min?: number;
+      fbActivityNote?: string;
+    },
   ) =>
-    apiFetch<FbGroupTarget>(
-      `/fb-ingestion/groups/${encodeURIComponent(groupId)}`,
-      withAdminHeaders(userId, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      }),
-    ),
+    apiFetch<FbGroupTarget>(`/fb-ingestion/groups/${encodeURIComponent(groupId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
 
-  deleteGroup: (userId: string, groupId: string) =>
+  deleteGroup: (_userId: string, groupId: string) =>
     apiFetch<{ deleted: boolean; groupId: string }>(
       `/fb-ingestion/groups/${encodeURIComponent(groupId)}`,
-      withAdminHeaders(userId, { method: 'DELETE' }),
+      { method: 'DELETE' },
     ),
 
-  getOverlapMatrix: (userId: string, options?: FetchOptions) =>
+  getOverlapMatrix: (_userId: string, options?: FetchOptions) =>
     apiFetch<{ generatedAt: string; groups: FbOverlapMatrixRow[] }>(
       '/fb-ingestion/overlap-matrix',
-      withAdminHeaders(userId, options),
+      options,
     ),
 
-  listRemoteSnapshots: (userId: string, options?: FetchOptions) =>
-    apiFetch<BrightDataSnapshotMeta[]>('/fb-ingestion/snapshots', withAdminHeaders(userId, options)),
+  listRemoteSnapshots: (_userId: string, options?: FetchOptions) =>
+    apiFetch<BrightDataSnapshotMeta[]>('/fb-ingestion/snapshots', options),
 
-  runNow: (userId: string, groupIds?: string[]) =>
-    apiFetch<RunSummary>(
-      '/fb-ingestion/run',
-      withAdminHeaders(userId, {
-        method: 'POST',
-        body: JSON.stringify(groupIds ? { groupIds } : {}),
-      }),
-    ),
+  runNow: (_userId: string, groupIds?: string[]) =>
+    apiFetch<RunSummary>('/fb-ingestion/run', {
+      method: 'POST',
+      body: JSON.stringify(groupIds ? { groupIds } : {}),
+    }),
 
-  startRunNow: (userId: string, groupIds?: string[]) =>
-    apiFetch<AsyncRunStartResponse>(
-      '/fb-ingestion/run',
-      withAdminHeaders(userId, {
-        method: 'POST',
-        body: JSON.stringify({ ...(groupIds ? { groupIds } : {}), async: true }),
-      }),
-    ),
+  startRunNow: (_userId: string, groupIds?: string[]) =>
+    apiFetch<AsyncRunStartResponse>('/fb-ingestion/run', {
+      method: 'POST',
+      body: JSON.stringify({ ...(groupIds ? { groupIds } : {}), async: true }),
+    }),
 
-  cancelRun: (userId: string) =>
-    apiFetch<FbIngestionConfig>(
-      '/fb-ingestion/run/cancel',
-      withAdminHeaders(userId, { method: 'POST' }),
-    ),
+  cancelRun: (_userId: string) =>
+    apiFetch<FbIngestionConfig>('/fb-ingestion/run/cancel', { method: 'POST' }),
 
-  resolveLocation: (userId: string, q: string, groupName?: string) => {
+  resolveLocation: (_userId: string, q: string, groupName?: string) => {
     const query = new URLSearchParams({ q });
     if (groupName?.trim()) query.set('groupName', groupName.trim());
     return apiFetch<ResolveLocationResponse>(
       `/fb-ingestion/resolve-location?${query.toString()}`,
-      withAdminHeaders(userId),
     );
   },
 
-  importSnapshot: (userId: string, snapshotId: string) =>
-    apiFetch<RunSummary>(
-      '/fb-ingestion/import-snapshot',
-      withAdminHeaders(userId, {
-        method: 'POST',
-        body: JSON.stringify({ snapshotId }),
-      }),
-    ),
+  importSnapshot: (_userId: string, snapshotId: string) =>
+    apiFetch<RunSummary>('/fb-ingestion/import-snapshot', {
+      method: 'POST',
+      body: JSON.stringify({ snapshotId }),
+    }),
 
-  startImportSnapshot: (userId: string, snapshotId: string) =>
-    apiFetch<AsyncRunStartResponse>(
-      '/fb-ingestion/import-snapshot',
-      withAdminHeaders(userId, {
-        method: 'POST',
-        body: JSON.stringify({ snapshotId, async: true }),
-      }),
-    ),
+  startImportSnapshot: (_userId: string, snapshotId: string) =>
+    apiFetch<AsyncRunStartResponse>('/fb-ingestion/import-snapshot', {
+      method: 'POST',
+      body: JSON.stringify({ snapshotId, async: true }),
+    }),
 
-  recoverPendingSnapshot: (userId: string, snapshotId?: string) =>
+  recoverPendingSnapshot: (_userId: string, snapshotId?: string) =>
     apiFetch<{
       action: 'importing' | 'still_running' | 'failed';
       snapshotId: string;
       status?: string;
       records?: number | null;
       message: string;
-    }>(
-      '/fb-ingestion/pending-snapshots/recover',
-      withAdminHeaders(userId, {
-        method: 'POST',
-        body: JSON.stringify(snapshotId ? { snapshotId } : {}),
-      }),
-    ),
+    }>('/fb-ingestion/pending-snapshots/recover', {
+      method: 'POST',
+      body: JSON.stringify(snapshotId ? { snapshotId } : {}),
+    }),
 
-  dismissPendingSnapshot: (userId: string, snapshotId: string) =>
+  dismissPendingSnapshot: (_userId: string, snapshotId: string) =>
     apiFetch<FbIngestionConfig>(
       `/fb-ingestion/pending-snapshots/${encodeURIComponent(snapshotId)}`,
-      withAdminHeaders(userId, { method: 'DELETE' }),
+      { method: 'DELETE' },
     ),
 
   listCandidates: (
-    userId: string,
-    params: { status?: string; groupId?: string; type?: string; houseType?: string; page?: number; limit?: number } = {},
+    _userId: string,
+    params: {
+      status?: string;
+      groupId?: string;
+      type?: string;
+      houseType?: string;
+      page?: number;
+      limit?: number;
+    } = {},
     options?: FetchOptions,
   ) => {
     const query = new URLSearchParams();
@@ -613,60 +600,64 @@ export const fbIngestionService = {
     if (params.limit) query.set('limit', String(params.limit));
     return apiFetch<CandidateListResponse>(
       `/fb-ingestion/candidates?${query.toString()}`,
-      withAdminHeaders(userId, options),
+      options,
     );
   },
 
-  updateCandidate: (userId: string, id: string, patch: Record<string, unknown>) =>
+  updateCandidate: (_userId: string, id: string, patch: Record<string, unknown>) =>
     apiFetch<FbIngestedCandidate>(
       `/fb-ingestion/candidates/${encodeURIComponent(id)}`,
-      withAdminHeaders(userId, {
+      {
         method: 'PATCH',
         body: JSON.stringify(patch),
-      }),
+      },
     ),
 
-  reanalyzeCandidate: (userId: string, id: string) =>
+  reanalyzeCandidate: (_userId: string, id: string) =>
     apiFetch<FbIngestedCandidate>(
       `/fb-ingestion/candidates/${encodeURIComponent(id)}/reanalyze`,
-      withAdminHeaders(userId, { method: 'POST', body: JSON.stringify({}) }),
+      { method: 'POST', body: JSON.stringify({}) },
     ),
 
-  reanalyzePending: (userId: string) =>
+  reanalyzePending: (_userId: string) =>
     apiFetch<{ analyzed: number; updated: number }>(
-      `/fb-ingestion/candidates/reanalyze-pending`,
-      withAdminHeaders(userId, { method: 'POST', body: JSON.stringify({}) }),
+      '/fb-ingestion/candidates/reanalyze-pending',
+      { method: 'POST', body: JSON.stringify({}) },
     ),
 
-  autoApproveEligible: (userId: string) =>
+  autoApproveEligible: (_userId: string) =>
     apiFetch<{ scanned: number; autoApproved: number }>(
-      `/fb-ingestion/candidates/auto-approve-eligible`,
-      withAdminHeaders(userId, { method: 'POST', body: JSON.stringify({}) }),
+      '/fb-ingestion/candidates/auto-approve-eligible',
+      { method: 'POST', body: JSON.stringify({}) },
     ),
 
-  approveCandidate: (userId: string, id: string, edits?: Record<string, unknown>) =>
+  approveCandidate: (
+    _userId: string,
+    id: string,
+    edits?: Record<string, unknown>,
+  ) =>
     apiFetch<{ candidate: FbIngestedCandidate; property: Record<string, unknown> }>(
       `/fb-ingestion/candidates/${encodeURIComponent(id)}/approve`,
-      withAdminHeaders(userId, {
+      {
         method: 'POST',
         body: JSON.stringify(edits ? { edits } : {}),
-      }),
+      },
     ),
 
-  unpublishCandidate: (userId: string, id: string) =>
+  unpublishCandidate: (_userId: string, id: string) =>
     apiFetch<{ candidate: FbIngestedCandidate }>(
       `/fb-ingestion/candidates/${encodeURIComponent(id)}/unpublish`,
-      withAdminHeaders(userId, { method: 'POST', body: JSON.stringify({}) }),
+      { method: 'POST', body: JSON.stringify({}) },
     ),
 
-  rejectCandidate: (userId: string, id: string) =>
+  rejectCandidate: (_userId: string, id: string) =>
     apiFetch<{ rejected: boolean; id: string; deletedGcsImages: number }>(
       `/fb-ingestion/candidates/${encodeURIComponent(id)}`,
-      withAdminHeaders(userId, { method: 'DELETE' }),
+      { method: 'DELETE' },
     ),
 
   listAdminProperties: (
-    userId: string,
+    _userId: string,
     params: {
       origin?: 'facebook_scraper' | 'user' | 'admin_manual' | 'all';
       claimStatus?: 'unclaimed' | 'claimed' | 'not_applicable' | 'all';
@@ -686,34 +677,33 @@ export const fbIngestionService = {
     if (params.limit) query.set('limit', String(params.limit));
     return apiFetch<AdminOriginPropertyListResponse>(
       `/fb-ingestion/properties?${query.toString()}`,
-      withAdminHeaders(userId, options),
+      options,
     );
   },
 
-  backfillShadowOwners: (userId: string) =>
+  backfillShadowOwners: (_userId: string) =>
     apiFetch<BackfillShadowOwnersResponse>(
       '/fb-ingestion/properties/backfill-shadow-owners',
-      withAdminHeaders(userId, { method: 'POST', timeoutMs: 120000 }),
+      { method: 'POST', timeoutMs: 120000 },
     ),
 
-  startBackfillShadowOwners: (userId: string) =>
+  startBackfillShadowOwners: (_userId: string) =>
     apiFetch<StartBackfillResponse>(
       '/fb-ingestion/properties/backfill-shadow-owners',
-      withAdminHeaders(userId, {
+      {
         method: 'POST',
         body: JSON.stringify({ async: true }),
-      }),
+      },
     ),
 
-  getBackfillStatus: (userId: string) =>
+  getBackfillStatus: (_userId: string) =>
     apiFetch<BackfillJobState>(
       '/fb-ingestion/properties/backfill-shadow-owners/status',
-      withAdminHeaders(userId),
     ),
 
-  cancelBackfill: (userId: string) =>
+  cancelBackfill: (_userId: string) =>
     apiFetch<BackfillJobState>(
       '/fb-ingestion/properties/backfill-shadow-owners/cancel',
-      withAdminHeaders(userId, { method: 'POST' }),
+      { method: 'POST' },
     ),
 };

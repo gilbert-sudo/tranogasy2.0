@@ -1,0 +1,25 @@
+@import "tailwindcss";
+@variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand-green: #7cbd1e;
+  --color-brand-red: #ec1c24;
+  --color-brand-gold: #e4ac3c;
+  --color-brand-blue: #1f3c88;
+}
+
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar,
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+button,
+[role="tab"] {
+  -webkit-tap-highlight-color: transparent;
+}
