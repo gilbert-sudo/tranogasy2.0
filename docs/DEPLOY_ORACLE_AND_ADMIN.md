@@ -48,7 +48,7 @@ Required new security variables in `backend/.env`:
 AUTH_TOKEN_SECRET=<generate-64-char-random-hex>
 ADMIN_ACCESS_SECRET=<generate-64-char-random-hex>
 API_DOMAIN=api.tranogasy.mg
-CORS_ORIGINS=https://tranogasy.mg,https://admin.tranogasy.mg,capacitor://localhost,http://localhost
+CORS_ORIGINS=https://tranogasy.mg,https://www.tranogasy.mg,https://admin.tranogasy.mg,capacitor://localhost,http://localhost
 ```
 *(Generate secrets locally with: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)*
 

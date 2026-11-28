@@ -110,14 +110,14 @@ export class PaymentsService {
   private get frontendUrl(): string {
     return (
       this.configService.get<string>('FRONTEND_URL') ||
-      'https://tranogasy2.vercel.app'
+      'https://tranogasy.mg'
     );
   }
 
   private get apiPublicUrl(): string {
     return (
       this.configService.get<string>('API_PUBLIC_URL') ||
-      'https://tranogasy-api.duckdns.org'
+      'https://api.tranogasy.mg'
     );
   }
 

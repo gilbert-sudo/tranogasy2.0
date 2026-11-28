@@ -25,7 +25,7 @@ export function resolvePublicPropertyShareUrl(propertyId: string): string {
       return `${origin}/properties/${encoded}`;
     }
   }
-  return `https://tranogasy2.vercel.app/properties/${encoded}`;
+  return `https://tranogasy.mg/properties/${encoded}`;
 }
 
 export interface SearchPropertiesParams {

@@ -63,9 +63,9 @@ try {
     NEXT_PUBLIC_PLATFORM: targetPlatform,
     CAP_STATIC_EXPORT: '1',
     NEXT_PUBLIC_API_URL:
-      process.env.NEXT_PUBLIC_API_URL || 'https://tranogasy-api.duckdns.org/api',
+      process.env.NEXT_PUBLIC_API_URL || 'https://api.tranogasy.mg/api',
     NEXT_PUBLIC_IMAGE_API_ORIGIN:
-      process.env.NEXT_PUBLIC_IMAGE_API_ORIGIN || 'https://tranogasy-ios.vercel.app',
+      process.env.NEXT_PUBLIC_IMAGE_API_ORIGIN || 'https://www.tranogasy.mg',
   };
 
   const nextCli = path.join(rootDir, 'node_modules', 'next', 'dist', 'bin', 'next');

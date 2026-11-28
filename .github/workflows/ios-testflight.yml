@@ -36,8 +36,8 @@ jobs:
       - name: Install frontend dependencies, build local iOS bundle & sync Capacitor
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: https://tranogasy-api.duckdns.org/api
-          NEXT_PUBLIC_IMAGE_API_ORIGIN: https://tranogasy-ios.vercel.app
+          NEXT_PUBLIC_API_URL: https://api.tranogasy.mg/api
+          NEXT_PUBLIC_IMAGE_API_ORIGIN: https://www.tranogasy.mg
         run: |
           npm ci
           npm run build:mobile:ios

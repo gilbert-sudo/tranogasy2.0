@@ -26,6 +26,7 @@ const outfit = Outfit({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://www.tranogasy.mg"),
   title: "TranoGasy - Gilbert Madagascar",
   description: "Révolutionnez votre recherche immobilière à Madagascar ! L'application TranoGasy est la première plateforme mobile dédiée à l'immobilier à Madagascar.",
   manifest: "/manifest.json",

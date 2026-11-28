@@ -16,11 +16,10 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     cleartext: false,
     allowNavigation: [
+      'tranogasy.mg',
+      '*.tranogasy.mg',
       'app.papi.mg',
       '*.papi.mg',
-      'tranogasy-ios.vercel.app',
-      'tranogasy2.vercel.app',
-      '*.vercel.app',
     ],
   },
   plugins: {

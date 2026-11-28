@@ -18,7 +18,7 @@ function getImageApiOrigin(): string {
     if (Capacitor.isNativePlatform()) {
       return (
         process.env.NEXT_PUBLIC_IMAGE_API_ORIGIN ||
-        'https://tranogasy-ios.vercel.app'
+        'https://www.tranogasy.mg'
       ).replace(/\/$/, '');
     }
   } catch {
