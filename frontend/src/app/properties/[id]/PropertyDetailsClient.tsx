@@ -111,6 +111,7 @@ function LazyPropertyMap({ position, circle }: { position: any; circle?: boolean
 function PropertyDetailsContent({ 
   property, 
   onBack,
+  isModal = false,
 }: { 
   property: any; 
   onBack?: () => void; 
@@ -465,7 +466,15 @@ function PropertyDetailsContent({
               }}
               style={{ opacity: (idx === 0 && isTransitioning) ? 0 : 1 }}
             >
-              <Image src={img} fill sizes="100vw" draggable={false} className="object-cover pointer-events-none select-none" alt={`Photo ${idx+1}`} priority={idx === 0} />
+              <Image
+                src={img}
+                fill
+                sizes="100vw"
+                draggable={false}
+                className="object-cover pointer-events-none select-none"
+                alt={`${property?.title || 'Propriété'}${property?.city?.fokontany ? ` à ${property.city.fokontany}` : ''} - Photo ${idx + 1}`}
+                priority={idx === 0}
+              />
             </div>
           ))}
         </div>
@@ -546,7 +555,14 @@ function PropertyDetailsContent({
           onClick={() => openLightbox(0)}
           style={{ opacity: isTransitioning ? 0 : 1 }}
         >
-          <Image src={images[0]} fill className="object-cover group-hover:scale-105 transition-transform duration-700" alt="Principale" priority />
+          <Image
+            src={images[0]}
+            fill
+            sizes="(max-width: 1024px) 100vw, 60vw"
+            className="object-cover group-hover:scale-105 transition-transform duration-700"
+            alt={`${property?.title || 'Propriété'}${property?.city?.fokontany ? ` à ${property.city.fokontany}` : ''} - Photo principale`}
+            priority
+          />
           <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors duration-500" />
           <button
             type="button"
@@ -610,8 +626,10 @@ function PropertyDetailsContent({
                 <Image
                   src={img}
                   fill
+                  sizes="(max-width: 1024px) 50vw, 30vw"
                   className="object-cover group-hover:scale-105 transition-transform duration-700"
-                  alt={`Photo ${globalIdx + 1}`}
+                  alt={`${property?.title || 'Propriété'}${property?.city?.fokontany ? ` à ${property.city.fokontany}` : ''} - Photo ${globalIdx + 1}`}
+                  priority={globalIdx === 0}
                 />
                 <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors duration-500" />
                 {isOverflowTile && (
@@ -666,9 +684,19 @@ function PropertyDetailsContent({
         </span>
       </div>
       
-      <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-zinc-900 dark:text-white leading-tight mb-2.5 lg:mb-3 tracking-tight">
-        {property.title}
-      </h1>
+      {!isModal && isMobile ? (
+        <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-zinc-900 dark:text-white leading-tight mb-2.5 lg:mb-3 tracking-tight">
+          {property.title}
+        </h1>
+      ) : (
+        <p
+          aria-level={isModal ? 2 : undefined}
+          role={isModal ? 'heading' : undefined}
+          className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-zinc-900 dark:text-white leading-tight mb-2.5 lg:mb-3 tracking-tight"
+        >
+          {property.title}
+        </p>
+      )}
       
       <div className="flex items-start gap-2 text-zinc-600 dark:text-zinc-300 mb-3 lg:mb-6">
         <MapPin className="h-4.5 w-4.5 text-brand-green shrink-0 mt-0.5" />
@@ -951,6 +979,7 @@ function PropertyDetailsContent({
                         <span
                           className="text-xs text-brand-green font-semibold mt-0.5"
                           title={formatExactPublicationDateTime(property.created_at) ? `Publiée le ${formatExactPublicationDateTime(property.created_at)}` : undefined}
+                          suppressHydrationWarning
                         >
                           Publiée {formatPublicationDateTime(property.created_at)}
                         </span>

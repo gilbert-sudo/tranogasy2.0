@@ -6,12 +6,17 @@ const targetPlatform = process.argv[2] === 'android' ? 'android' : 'ios';
 const rootDir = process.cwd();
 const stashDir = path.join(rootDir, '.cap-export-stash');
 
-// Server-only / dynamic-segment routes excluded from static mobile export
+// Server-only / dynamic-segment / web-SEO routes excluded from static mobile export
 // (Mobile uses /property?id=... & /profile?id=..., and calls remote APIs for images/cities)
 const routesToStash = [
   { rel: 'src/app/api', key: 'api' },
   { rel: 'src/app/properties/[id]/page.tsx', key: 'properties-id-page.tsx' },
   { rel: 'src/app/profile/[id]/page.tsx', key: 'profile-id-page.tsx' },
+  { rel: 'src/app/immobilier', key: 'immobilier' },
+  { rel: 'src/app/robots.ts', key: 'robots.ts' },
+  { rel: 'src/app/sitemap.ts', key: 'sitemap.ts' },
+  { rel: 'src/app/opengraph-image.tsx', key: 'opengraph-image.tsx' },
+  { rel: 'src/app/twitter-image.tsx', key: 'twitter-image.tsx' },
 ];
 
 const stashed = [];

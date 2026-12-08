@@ -380,6 +380,51 @@ export class PropertiesService {
     );
   }
 
+  /**
+   * Lean, unpopulated endpoint for XML sitemap generation (thousands of URLs in <150ms).
+   */
+  async getSitemapEntries(limit: number = 10000) {
+    const safeLimit = Math.min(25000, Math.max(1, Number.isFinite(limit) ? limit : 10000));
+    const docs: any[] = await this.propertyModel
+      .find(
+        { status: { $nin: ['canceled', 'unavailable'] } },
+        {
+          _id: 1,
+          updated_at: 1,
+          created_at: 1,
+          type: 1,
+          houseType: 1,
+          images: { $slice: 1 },
+        },
+      )
+      .sort({ created_at: -1 })
+      .limit(safeLimit)
+      .lean();
+
+    const items = docs.map((doc) => {
+      const firstImage = Array.isArray(doc.images) ? doc.images[0] : null;
+      const imageUrl =
+        typeof firstImage === 'string'
+          ? firstImage
+          : firstImage && typeof firstImage === 'object' && typeof firstImage.src === 'string'
+            ? firstImage.src
+            : null;
+      return {
+        _id: String(doc._id),
+        updated_at: doc.updated_at || doc.created_at || null,
+        created_at: doc.created_at || null,
+        type: doc.type || 'rent',
+        houseType: doc.houseType || 'maison',
+        image: imageUrl && imageUrl.startsWith('http') ? imageUrl : null,
+      };
+    });
+
+    return {
+      total: items.length,
+      items,
+    };
+  }
+
   private calculateDistanceMeters(
     lat1: number,
     lon1: number,

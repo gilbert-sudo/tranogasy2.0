@@ -81,6 +81,7 @@ function extractSurfaceFromText(text?: string): number | null {
 }
 
 interface PropertyProps {
+  priority?: boolean;
   property: {
     _id: string;
     title: string;
@@ -92,21 +93,21 @@ interface PropertyProps {
     estimatedRent?: number | null;
     estimatedPriceMin?: number | null;
     estimatedPriceMax?: number | null;
-    rooms: number;
-    bathrooms: number;
+    rooms?: number;
+    bathrooms?: number;
     toilet?: number;
-    area: number;
+    area?: number;
     type: string;
     houseType?: string;
     floor?: string | null;
     city?: {
-      district: string;
-      commune: string;
-      fokontany: string;
-    };
-    images?: string[];
+      district?: string;
+      commune?: string;
+      fokontany?: string;
+    } | null;
+    images?: Array<string | { src?: string }>;
     features?: Record<string, boolean>;
-    created_at: string;
+    created_at?: string;
     owner?: {
       _id?: string;
       username?: string;
@@ -120,7 +121,7 @@ interface PropertyProps {
   };
 }
 
-function PropertyCardComponent({ property }: PropertyProps) {
+function PropertyCardComponent({ property, priority = false }: PropertyProps) {
   const router = useRouter();
   const user = useUserStore((state) => state.user);
   const isFavorite = useFavoriteStore((state) => Boolean(state.favorites[property._id]));
@@ -301,8 +302,9 @@ function PropertyCardComponent({ property }: PropertyProps) {
                   {shouldRenderImage && (
                     <Image
                       src={img}
-                      alt={`${property.title} - Image ${idx + 1}`}
+                      alt={`${property.title}${property.city?.fokontany ? ` à ${property.city.fokontany}` : ''} - Photo ${idx + 1}`}
                       fill
+                      priority={priority && idx === 0}
                       sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
                       className="object-cover"
                     />
@@ -360,6 +362,7 @@ function PropertyCardComponent({ property }: PropertyProps) {
           <div
             className="absolute top-3 right-3 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md border border-white/10"
             title={formatExactPublicationDateTime(property.created_at) ? `Publiée le ${formatExactPublicationDateTime(property.created_at)}` : undefined}
+            suppressHydrationWarning
           >
             {formatPublicationDateTime(property.created_at, { compact: true })}
           </div>

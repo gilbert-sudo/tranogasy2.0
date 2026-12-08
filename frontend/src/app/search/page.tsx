@@ -1,11 +1,39 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import SearchEngineShell from '@/components/search/SearchEngineShell';
+import { SITE_LOCALE, SITE_NAME, SITE_URL } from '@/lib/seo';
 
 export const metadata: Metadata = {
-  title: 'Recherche & Carte Interactive — TranoGasy',
+  title: 'Recherche & Carte Interactive Immobilière à Madagascar',
   description:
-    'Explorez les propriétés à louer et à vendre à Madagascar grâce à notre moteur de recherche cartographique futuriste.',
+    'Explorez plus de 4 500 maisons, appartements, villas, bureaux et tsena à louer ou à vendre à Antananarivo et Madagascar sur la carte interactive TranoGasy.',
+  alternates: {
+    canonical: `${SITE_URL}/search`,
+  },
+  openGraph: {
+    type: 'website',
+    locale: SITE_LOCALE,
+    siteName: SITE_NAME,
+    url: `${SITE_URL}/search`,
+    title: 'Recherche & Carte Interactive Immobilière — TranoGasy Madagascar',
+    description:
+      'Filtrez par quartier, budget en Ariary, nombre de pièces, accès voiture, JIRAMA et rayon géographique sur notre carte interactive.',
+    images: [
+      {
+        url: `${SITE_URL}/opengraph-image`,
+        width: 1200,
+        height: 630,
+        alt: 'TranoGasy — Carte Interactive Immobilière Madagascar',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Recherche & Carte Interactive Immobilière — TranoGasy Madagascar',
+    description:
+      'Explorez les propriétés à louer et à vendre à Madagascar sur la carte interactive TranoGasy.',
+    images: [`${SITE_URL}/opengraph-image`],
+  },
 };
 
 function SearchLoadingFallback() {
@@ -26,9 +54,14 @@ function SearchLoadingFallback() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<SearchLoadingFallback />}>
-      <SearchEngineShell />
-    </Suspense>
+    <>
+      <h1 className="sr-only">
+        Recherche immobilière et carte interactive à Madagascar — TranoGasy
+      </h1>
+      <Suspense fallback={<SearchLoadingFallback />}>
+        <SearchEngineShell />
+      </Suspense>
+    </>
   );
 }
 

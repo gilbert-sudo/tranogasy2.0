@@ -72,6 +72,12 @@ export class PropertiesController {
     return this.propertiesService.searchProperties(query, resolvedViewer);
   }
 
+  @Get('sitemap')
+  async getSitemapEntries(@Query('limit') limit?: string) {
+    const parsedLimit = limit ? parseInt(limit, 10) : 10000;
+    return this.propertiesService.getSitemapEntries(parsedLimit);
+  }
+
   @Get('claimable')
   async getClaimableProperties(
     @Headers('x-auth-token') authToken?: string,

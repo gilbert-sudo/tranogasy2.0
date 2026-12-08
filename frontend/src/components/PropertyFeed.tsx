@@ -840,8 +840,8 @@ export default function PropertyFeed({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[2100px]:grid-cols-6">
-          {properties.map((property: any) => (
-            <PropertyCard key={property._id} property={property} />
+          {properties.map((property: any, idx: number) => (
+            <PropertyCard key={property._id} property={property} priority={idx < 4} />
           ))}
         </div>
       )}

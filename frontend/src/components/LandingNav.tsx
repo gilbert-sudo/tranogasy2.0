@@ -584,7 +584,7 @@ export default function LandingNav() {
               <span className="font-light text-zinc-900 dark:text-white">Explorez </span>
               <span className="font-bold text-zinc-900 dark:text-white">des logements</span>
               <br />
-              <span className="font-bold text-zinc-900 dark:text-white">près de chez vous</span>
+              <span className="font-bold text-zinc-900 dark:text-white">à Madagascar</span>
             </h1>
 
             {/* ── Search Bar Row: Pill Input + Separate Circular Filter Button + Map Mode Button ── */}
