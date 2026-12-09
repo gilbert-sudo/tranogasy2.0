@@ -131,7 +131,7 @@ export default async function OpenGraphImage() {
         {/* Bottom feature pills */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
           {[
-            '4 500+ Annonces vérifiées',
+            '14 000+ Annonces / mois',
             'Carte Interactive',
             'Trano Ahofa & Vente',
             'Contact Direct Propriétaire',

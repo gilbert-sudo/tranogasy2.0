@@ -29,7 +29,7 @@ const outfit = Outfit({
 const DEFAULT_TITLE =
   "TranoGasy — Immobilier Madagascar : Location Maison, Appartement & Villa à Antananarivo";
 const DEFAULT_DESCRIPTION =
-  "Trouvez votre maison, appartement, villa, bureau ou tsena à louer ou à vendre à Antananarivo et partout à Madagascar. Plus de 4 500 annonces immobilières vérifiées (trano ahofa), carte interactive et contact direct propriétaire.";
+  "Trouvez votre maison, appartement, villa, bureau ou tsena à louer ou à vendre à Antananarivo et Madagascar. Plus de 14 000 annonces immobilières par mois (trano ahofa), carte interactive et contact direct propriétaire.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

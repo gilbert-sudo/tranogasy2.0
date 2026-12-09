@@ -6,7 +6,7 @@ import { SITE_LOCALE, SITE_NAME, SITE_URL } from '@/lib/seo';
 export const metadata: Metadata = {
   title: 'Recherche & Carte Interactive Immobilière à Madagascar',
   description:
-    'Explorez plus de 4 500 maisons, appartements, villas, bureaux et tsena à louer ou à vendre à Antananarivo et Madagascar sur la carte interactive TranoGasy.',
+    'Explorez plus de 14 000 annonces par mois : maisons, appartements, villas, bureaux et tsena à louer ou à vendre à Antananarivo et Madagascar sur la carte interactive TranoGasy.',
   alternates: {
     canonical: `${SITE_URL}/search`,
   },

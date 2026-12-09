@@ -12,7 +12,7 @@ export const HOME_SEO_FAQS: ReadonlyArray<{ question: string; answer: string }> 
   {
     question: 'Comment trouver un trano ahofa fiable à Madagascar sans perdre de temps ?',
     answer:
-      'TranoGasy centralise et vérifie des milliers d’annonces immobilières (maisons, appartements, villas, bureaux et tsena) avec géolocalisation précise par fokontany, photos vérifiées, prix transparents en Ariary et équipements essentiels à Madagascar (JIRAMA, eau, accès voiture/moto, parking, sécurité). Utilisez la carte interactive ou parcourez nos pages par quartier pour contacter directement l’annonceur.',
+      'TranoGasy centralise et vérifie plus de 14 000 annonces immobilières par mois (maisons, appartements, villas, bureaux et tsena) avec géolocalisation précise par fokontany, photos vérifiées, prix transparents en Ariary et équipements essentiels à Madagascar (JIRAMA, eau, accès voiture/moto, parking, sécurité). Utilisez la carte interactive ou parcourez nos pages par quartier pour contacter directement l’annonceur.',
   },
   {
     question: 'Peut-on aussi publier ou acheter un bien immobilier sur TranoGasy ?',
@@ -68,9 +68,9 @@ export default function SeoDirectoryFooter({
             </h2>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
               Explorez{' '}
-              {totalListings && totalListings > 100
-                ? `plus de ${Math.floor(totalListings / 100) * 100} annonces immobilières vérifiées`
-                : 'des milliers d’annonces immobilières vérifiées'}{' '}
+              {totalListings && totalListings > 14000
+                ? `plus de ${(Math.floor(totalListings / 100) * 100).toLocaleString('fr-FR')} annonces immobilières vérifiées`
+                : 'plus de 14 000 annonces immobilières par mois'}{' '}
               à Antananarivo et dans les grandes villes de Madagascar : maisons individuelles,
               appartements, studios, villas, bureaux et locaux commerciaux (tsena) géolocalisés par
               fokontany.
