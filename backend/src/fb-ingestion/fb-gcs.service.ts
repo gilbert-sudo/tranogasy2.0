@@ -2,6 +2,12 @@ import * as crypto from 'crypto';
 import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Bucket, Storage } from '@google-cloud/storage';
+import {
+  DeleteObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import * as sharpNs from 'sharp';
 import type sharpDefault from 'sharp';
 
@@ -42,10 +48,39 @@ export class FbGcsService implements OnModuleInit {
   private storage: Storage | null = null;
   private bucket: Bucket | null = null;
   private bucketName = 'tranogasy-images';
+  private r2Client: S3Client | null = null;
+  private r2BucketName = 'tranogasy-images';
+  private r2PublicUrl = '';
 
   constructor(private readonly configService: ConfigService) {}
 
   onModuleInit(): void {
+    // 1. Primary storage: Cloudflare R2 ($0 egress, custom CDN domain)
+    const r2AccountId = this.configService.get<string>('R2_ACCOUNT_ID')?.trim() || '';
+    const r2AccessKeyId = this.configService.get<string>('R2_ACCESS_KEY_ID')?.trim() || '';
+    const r2SecretAccessKey =
+      this.configService.get<string>('R2_SECRET_ACCESS_KEY')?.trim() || '';
+    this.r2BucketName =
+      this.configService.get<string>('R2_BUCKET_NAME')?.trim() || 'tranogasy-images';
+    this.r2PublicUrl = (
+      this.configService.get<string>('R2_PUBLIC_URL')?.trim() || ''
+    ).replace(/\/+$/, '');
+
+    if (r2AccountId && r2AccessKeyId && r2SecretAccessKey && this.r2PublicUrl) {
+      this.r2Client = new S3Client({
+        region: 'auto',
+        endpoint: `https://${r2AccountId}.r2.cloudflarestorage.com`,
+        credentials: {
+          accessKeyId: r2AccessKeyId,
+          secretAccessKey: r2SecretAccessKey,
+        },
+      });
+      this.logger.log(
+        `Initialized Cloudflare R2 uploader for bucket "${this.r2BucketName}" (${this.r2PublicUrl})`,
+      );
+    }
+
+    // 2. Legacy / fallback storage: Google Cloud Storage (kept active so old GCS URLs can still be deleted)
     this.bucketName =
       this.configService.get<string>('GCS_BUCKET_NAME')?.trim() || 'tranogasy-images';
     const projectId =
@@ -53,7 +88,11 @@ export class FbGcsService implements OnModuleInit {
     const rawJson = this.configService.get<string>('GCS_SERVICE_ACCOUNT_JSON')?.trim();
 
     if (!rawJson) {
-      this.logger.warn('GCS_SERVICE_ACCOUNT_JSON is missing; FB image re-upload will fail.');
+      if (!this.r2Client) {
+        this.logger.warn(
+          'Neither Cloudflare R2 nor GCS_SERVICE_ACCOUNT_JSON is configured; image re-upload will fail.',
+        );
+      }
       return;
     }
 
@@ -71,10 +110,52 @@ export class FbGcsService implements OnModuleInit {
       }
       this.storage = new Storage({ projectId, credentials });
       this.bucket = this.storage.bucket(this.bucketName);
-      this.logger.log(`Initialized GCS uploader for bucket "${this.bucketName}"`);
+      this.logger.log(
+        `Initialized GCS ${this.r2Client ? 'fallback/legacy ' : ''}uploader for bucket "${this.bucketName}"`,
+      );
     } catch (error) {
       this.logger.error(`Failed to parse GCS_SERVICE_ACCOUNT_JSON: ${(error as Error).message}`);
     }
+  }
+
+  private hasActiveStorage(): boolean {
+    return Boolean((this.r2Client && this.r2PublicUrl) || this.bucket);
+  }
+
+  private async saveObject(
+    objectPath: string,
+    buffer: Buffer,
+    contentType: string,
+    customMetadata: Record<string, string>,
+  ): Promise<string> {
+    if (this.r2Client && this.r2PublicUrl) {
+      await this.r2Client.send(
+        new PutObjectCommand({
+          Bucket: this.r2BucketName,
+          Key: objectPath,
+          Body: buffer,
+          ContentType: contentType,
+          CacheControl: IMMUTABLE_CACHE_CONTROL,
+          Metadata: customMetadata,
+        }),
+      );
+      return `${this.r2PublicUrl}/${objectPath}`;
+    }
+
+    if (this.bucket) {
+      const file = this.bucket.file(objectPath);
+      await file.save(buffer, {
+        contentType,
+        resumable: false,
+        metadata: {
+          cacheControl: IMMUTABLE_CACHE_CONTROL,
+          metadata: customMetadata,
+        },
+      });
+      return `https://storage.googleapis.com/${this.bucketName}/${objectPath}`;
+    }
+
+    throw new Error('Object storage (R2/GCS) is not initialized');
   }
 
   private getExtFromContentType(contentType: string, sourceUrl: string): string {
@@ -334,23 +415,14 @@ export class FbGcsService implements OnModuleInit {
     }
 
     const objectPath = `fb-ingested/${safePostId}_${Date.now()}_${idx}${redacted ? '_redacted' : ''}.${ext}`;
-    const file = this.bucket!.file(objectPath);
-
-    await file.save(buffer, {
-      contentType,
-      resumable: false,
-      metadata: {
-        cacheControl: IMMUTABLE_CACHE_CONTROL,
-        metadata: {
-          source: 'fb-ingestion',
-          canonicalPostId: safePostId,
-          contactRedacted: String(redacted),
-        },
-      },
+    const publicUrl = await this.saveObject(objectPath, buffer, contentType, {
+      source: 'fb-ingestion',
+      canonicalPostId: safePostId,
+      contactRedacted: String(redacted),
     });
 
     return {
-      url: `https://storage.googleapis.com/${this.bucketName}/${objectPath}`,
+      url: publicUrl,
       redacted,
     };
   }
@@ -377,12 +449,12 @@ export class FbGcsService implements OnModuleInit {
     let failedCount = 0;
     let redactedCount = 0;
 
-    if (!this.bucket) {
+    if (!this.hasActiveStorage()) {
       return {
         uploadedUrls: [],
         failedCount: photoUrls.length,
         redactedCount: 0,
-        errors: ['GCS bucket is not initialized'],
+        errors: ['Object storage (R2/GCS) is not initialized'],
       };
     }
 
@@ -466,11 +538,12 @@ export class FbGcsService implements OnModuleInit {
 
   isPermanentGcsUrl(url?: string | null): boolean {
     if (!url || typeof url !== 'string') return false;
+    if (this.r2PublicUrl && url.startsWith(`${this.r2PublicUrl}/`)) return true;
     return url.startsWith(`https://storage.googleapis.com/${this.bucketName}/`);
   }
 
   /**
-   * Downloads a temporary Facebook profile avatar and persists it permanently in GCS
+   * Downloads a temporary Facebook profile avatar and persists it permanently in R2/GCS
    * under `fb-avatars/` (kept separate from `fb-ingested/` so rejecting one candidate
    * never deletes a shared publisher avatar used by other listings).
    */
@@ -480,21 +553,35 @@ export class FbGcsService implements OnModuleInit {
   ): Promise<string | null> {
     if (!avatarUrl || !/^https?:\/\//i.test(avatarUrl)) return null;
     if (this.isPermanentGcsUrl(avatarUrl)) return avatarUrl;
-    if (!this.bucket) return null;
+    if (!this.hasActiveStorage()) return null;
 
     const safeKey =
       (authorKey || `avatar_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) ||
       `avatar_${Date.now()}`;
 
     try {
-      // Reuse already cached GCS avatar if we previously uploaded it for this FB user ID
+      // Reuse already cached avatar if we previously uploaded it for this FB user ID
       if (authorKey) {
-        const [existingFiles] = await this.bucket.getFiles({
-          prefix: `fb-avatars/${safeKey}.`,
-          maxResults: 1,
-        });
-        if (existingFiles && existingFiles.length > 0) {
-          return `https://storage.googleapis.com/${this.bucketName}/${existingFiles[0].name}`;
+        if (this.r2Client && this.r2PublicUrl) {
+          const listRes = await this.r2Client.send(
+            new ListObjectsV2Command({
+              Bucket: this.r2BucketName,
+              Prefix: `fb-avatars/${safeKey}.`,
+              MaxKeys: 1,
+            }),
+          );
+          const existingKey = listRes.Contents?.[0]?.Key;
+          if (existingKey) {
+            return `${this.r2PublicUrl}/${existingKey}`;
+          }
+        } else if (this.bucket) {
+          const [existingFiles] = await this.bucket.getFiles({
+            prefix: `fb-avatars/${safeKey}.`,
+            maxResults: 1,
+          });
+          if (existingFiles && existingFiles.length > 0) {
+            return `https://storage.googleapis.com/${this.bucketName}/${existingFiles[0].name}`;
+          }
         }
       }
 
@@ -528,21 +615,10 @@ export class FbGcsService implements OnModuleInit {
       });
 
       const objectPath = `fb-avatars/${safeKey}.${optimized.ext}`;
-      const file = this.bucket.file(objectPath);
-
-      await file.save(optimized.buffer, {
-        contentType: optimized.contentType,
-        resumable: false,
-        metadata: {
-          cacheControl: IMMUTABLE_CACHE_CONTROL,
-          metadata: {
-            source: 'fb-avatar',
-            authorKey: safeKey,
-          },
-        },
+      return await this.saveObject(objectPath, optimized.buffer, optimized.contentType, {
+        source: 'fb-avatar',
+        authorKey: safeKey,
       });
-
-      return `https://storage.googleapis.com/${this.bucketName}/${objectPath}`;
     } catch (err) {
       this.logger.warn(`Failed avatar re-upload for ${safeKey}: ${(err as Error).message}`);
       return null;
@@ -550,7 +626,7 @@ export class FbGcsService implements OnModuleInit {
   }
 
   /**
-   * Uploads an image sent from the standalone Admin console directly to GCS under `fb-ingested/`.
+   * Uploads an image sent from the standalone Admin console directly to R2/GCS under `fb-ingested/`.
    */
   async uploadAdminImage(input: {
     dataUrl?: string;
@@ -558,8 +634,8 @@ export class FbGcsService implements OnModuleInit {
     mimeType?: string;
     fileName?: string;
   }): Promise<{ imageUrl: string; fileName: string }> {
-    if (!this.bucket) {
-      throw new BadRequestException('GCS bucket is not initialized on the backend');
+    if (!this.hasActiveStorage()) {
+      throw new BadRequestException('Object storage (R2/GCS) is not initialized on the backend');
     }
 
     let rawBase64 = (input?.base64 || '').trim();
@@ -610,46 +686,57 @@ export class FbGcsService implements OnModuleInit {
 
     const suffix = crypto.randomBytes(6).toString('hex');
     const objectPath = `fb-ingested/admin_${Date.now()}_${suffix}.webp`;
-    const file = this.bucket.file(objectPath);
-
-    await file.save(outputBuffer, {
-      contentType: 'image/webp',
-      resumable: false,
-      metadata: {
-        cacheControl: IMMUTABLE_CACHE_CONTROL,
-        metadata: {
-          source: 'admin-manual-upload',
-          originalName: String(input?.fileName || 'upload.webp').slice(0, 120),
-        },
-      },
+    const imageUrl = await this.saveObject(objectPath, outputBuffer, 'image/webp', {
+      source: 'admin-manual-upload',
+      originalName: String(input?.fileName || 'upload.webp').slice(0, 120),
     });
 
     return {
-      imageUrl: `https://storage.googleapis.com/${this.bucketName}/${objectPath}`,
+      imageUrl,
       fileName: objectPath,
     };
   }
 
   /**
-   * Deletes rejected or removed ingested images from GCS so orphaned files never accumulate.
+   * Deletes rejected or removed ingested images from R2 and/or legacy GCS so orphaned files never accumulate.
    */
   async deleteGcsUrls(urls: string[]): Promise<number> {
-    if (!this.bucket || !Array.isArray(urls) || urls.length === 0) return 0;
+    if (!Array.isArray(urls) || urls.length === 0) return 0;
 
-    const prefix = `https://storage.googleapis.com/${this.bucketName}/`;
+    const r2Prefix = this.r2PublicUrl ? `${this.r2PublicUrl}/` : '';
+    const gcsPrefix = `https://storage.googleapis.com/${this.bucketName}/`;
     let deleted = 0;
 
     for (const url of urls) {
-      if (!url || !url.startsWith(prefix)) continue;
-      const objectPath = decodeURIComponent(url.slice(prefix.length).split('?')[0]);
-      // Restrict automatic deletion to the ingestion prefix for safety.
-      if (!objectPath.startsWith('fb-ingested/')) continue;
+      if (!url || typeof url !== 'string') continue;
 
-      try {
-        await this.bucket.file(objectPath).delete({ ignoreNotFound: true });
-        deleted++;
-      } catch (err) {
-        this.logger.warn(`Failed to delete GCS object ${objectPath}: ${(err as Error).message}`);
+      if (r2Prefix && this.r2Client && url.startsWith(r2Prefix)) {
+        const objectPath = decodeURIComponent(url.slice(r2Prefix.length).split('?')[0]);
+        if (!objectPath.startsWith('fb-ingested/')) continue;
+        try {
+          await this.r2Client.send(
+            new DeleteObjectCommand({
+              Bucket: this.r2BucketName,
+              Key: objectPath,
+            }),
+          );
+          deleted++;
+        } catch (err) {
+          this.logger.warn(`Failed to delete R2 object ${objectPath}: ${(err as Error).message}`);
+        }
+        continue;
+      }
+
+      if (this.bucket && url.startsWith(gcsPrefix)) {
+        const objectPath = decodeURIComponent(url.slice(gcsPrefix.length).split('?')[0]);
+        // Restrict automatic deletion to the ingestion prefix for safety.
+        if (!objectPath.startsWith('fb-ingested/')) continue;
+        try {
+          await this.bucket.file(objectPath).delete({ ignoreNotFound: true });
+          deleted++;
+        } catch (err) {
+          this.logger.warn(`Failed to delete GCS object ${objectPath}: ${(err as Error).message}`);
+        }
       }
     }
 

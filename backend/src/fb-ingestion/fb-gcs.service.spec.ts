@@ -132,4 +132,56 @@ describe('FbGcsService image optimization & redaction', () => {
     expect(meta.width).toBe(1440);
     expect(meta.height).toBe(720);
   });
+
+  it('prefers Cloudflare R2 over GCS for uploads, recognizes permanent URLs, and deletes both R2 and legacy GCS objects', async () => {
+    const r2SendMock = jest.fn().mockResolvedValue({});
+    const gcsDeleteMock = jest.fn().mockResolvedValue(undefined);
+    const gcsSaveMock = jest.fn().mockResolvedValue(undefined);
+
+    (service as unknown as { r2Client: unknown }).r2Client = {
+      send: r2SendMock,
+    };
+    (service as unknown as { r2BucketName: string }).r2BucketName =
+      'tranogasy-images';
+    (service as unknown as { r2PublicUrl: string }).r2PublicUrl =
+      'https://img.tranogasy.mg';
+    (service as unknown as { bucket: unknown }).bucket = {
+      file: jest
+        .fn()
+        .mockReturnValue({ save: gcsSaveMock, delete: gcsDeleteMock }),
+    };
+
+    const png = await makeTestPng(1600, 1200);
+    const uploaded = await service.uploadAdminImage({
+      base64: png.toString('base64'),
+      mimeType: 'image/png',
+      fileName: 'villa.png',
+    });
+
+    expect(uploaded.imageUrl).toMatch(
+      /^https:\/\/img\.tranogasy\.mg\/fb-ingested\/admin_\d+_[a-f0-9]+\.webp$/,
+    );
+    expect(r2SendMock).toHaveBeenCalledTimes(1);
+    expect(gcsSaveMock).not.toHaveBeenCalled();
+
+    expect(service.isPermanentGcsUrl(uploaded.imageUrl)).toBe(true);
+    expect(
+      service.isPermanentGcsUrl(
+        'https://storage.googleapis.com/tranogasy-images/fb-avatars/1.jpg',
+      ),
+    ).toBe(true);
+    expect(
+      service.isPermanentGcsUrl('https://scontent.xx.fbcdn.net/temp.jpg'),
+    ).toBe(false);
+
+    const deletedCount = await service.deleteGcsUrls([
+      uploaded.imageUrl,
+      'https://storage.googleapis.com/tranogasy-images/fb-ingested/old.jpg',
+      'https://img.tranogasy.mg/fb-avatars/shared-avatar.webp', // must be protected
+    ]);
+
+    expect(deletedCount).toBe(2);
+    expect(r2SendMock).toHaveBeenCalledTimes(2);
+    expect(gcsDeleteMock).toHaveBeenCalledTimes(1);
+  });
 });

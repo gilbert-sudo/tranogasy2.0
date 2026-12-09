@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getGcsBucket, getGcsErrorMessage } from '@/lib/gcs';
+import { getR2Config, uploadBufferToR2 } from '@/lib/r2';
 
 export const runtime = 'nodejs';
 
@@ -25,44 +26,54 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { bucket, bucketName } = getGcsBucket();
-
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
 
     // Sanitize filename and create unique timestamped name
     const sanitizedName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
-    const gcsFileName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${sanitizedName}`;
+    const objectFileName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${sanitizedName}`;
+    const contentType =
+      file.type || (objectFileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg');
 
-    const gcsFile = bucket.file(gcsFileName);
-    const contentType = file.type || (gcsFileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg');
-
-    await gcsFile.save(buffer, {
-      contentType,
-      metadata: {
+    let imageUrl: string;
+    if (getR2Config()) {
+      const uploaded = await uploadBufferToR2({
+        key: objectFileName,
+        buffer,
         contentType,
-        cacheControl: 'public, max-age=31536000, immutable',
-      },
-      resumable: false,
-    });
+      });
+      imageUrl = uploaded.imageUrl;
+    } else {
+      const { bucket, bucketName } = getGcsBucket();
+      const gcsFile = bucket.file(objectFileName);
 
-    const imageUrl = `https://storage.googleapis.com/${bucketName}/${gcsFileName}`;
+      await gcsFile.save(buffer, {
+        contentType,
+        metadata: {
+          contentType,
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+        resumable: false,
+      });
+
+      imageUrl = `https://storage.googleapis.com/${bucketName}/${objectFileName}`;
+    }
 
     return NextResponse.json(
       {
         success: true,
         imageUrl,
-        fileName: gcsFileName,
+        fileName: objectFileName,
         size: file.size,
-        mimeType: file.type,
+        mimeType: contentType,
       },
       { headers: CORS_HEADERS }
     );
   } catch (error: unknown) {
-    console.error('Error uploading image to GCS:', error);
+    console.error('Error uploading image:', error);
     const message = getGcsErrorMessage(
       error,
-      'Erreur lors du téléversement sur Google Cloud Storage'
+      'Erreur lors du téléversement de l’image'
     );
     return NextResponse.json(
       { error: message },
