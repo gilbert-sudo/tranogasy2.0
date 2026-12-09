@@ -56,12 +56,9 @@ const nextConfig: NextConfig = {
       }
     : {}),
   images: {
-    ...(isStaticMobileExport
-      ? { unoptimized: true }
-      : {
-          formats: ['image/avif', 'image/webp'],
-          minimumCacheTTL: 86400,
-        }),
+    // Serve pre-optimized GCS / static images directly without Vercel Image Optimization
+    // (avoids Hobby 5,000/mo transformation limits and broken images at high listing volume).
+    unoptimized: true,
     remotePatterns: [
       {
         protocol: 'https',

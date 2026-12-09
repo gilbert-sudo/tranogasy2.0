@@ -1335,7 +1335,7 @@ export const fetchServerProperty = cache(
     }
     const { data, status } = await fetchJsonWithTimeout<SeoPropertySummary>(
       `${SERVER_API_BASE}/properties/${encodeURIComponent(id)}`,
-      300,
+      3600,
       6000,
     );
     if (status === 404 || status === 400) {
@@ -1349,6 +1349,7 @@ const fetchServerPropertiesByQuery = cache(
   async (
     queryString: string,
     pageFallback: number,
+    revalidateSeconds: number,
   ): Promise<{
     properties: SeoPropertySummary[];
     total: number;
@@ -1363,7 +1364,7 @@ const fetchServerPropertiesByQuery = cache(
       total?: number;
       page?: number;
       totalPages?: number;
-    }>(`${SERVER_API_BASE}/properties/search?${queryString}`, 180, 6500);
+    }>(`${SERVER_API_BASE}/properties/search?${queryString}`, revalidateSeconds, 6500);
 
     if (!data) return fallback;
     return {
@@ -1382,6 +1383,7 @@ export async function fetchServerProperties(params: {
   houseType?: HouseType | 'all';
   q?: string;
   sortBy?: string;
+  revalidateSeconds?: number;
 }): Promise<{
   properties: SeoPropertySummary[];
   total: number;
@@ -1395,7 +1397,11 @@ export async function fetchServerProperties(params: {
   if (params.houseType && params.houseType !== 'all') sp.set('houseType', params.houseType);
   if (params.q) sp.set('q', params.q);
   if (params.sortBy) sp.set('sortBy', params.sortBy);
-  return fetchServerPropertiesByQuery(sp.toString(), params.page || 1);
+  return fetchServerPropertiesByQuery(
+    sp.toString(),
+    params.page || 1,
+    params.revalidateSeconds ?? 300,
+  );
 }
 
 export const fetchServerPopularCities = cache(
@@ -1429,7 +1435,7 @@ export const fetchServerPublicProfile = cache(
         saleCount?: number;
         activeCommunes?: string[];
       };
-    }>(`${SERVER_API_BASE}/users/profile/${encoded}${qs}`, 600, 4500);
+    }>(`${SERVER_API_BASE}/users/profile/${encoded}${qs}`, 3600, 4500);
     return data;
   },
 );

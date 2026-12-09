@@ -32,7 +32,7 @@ import {
   truncateSeoText,
 } from '@/lib/seo';
 
-export const revalidate = 600; // ISR 10 minutes
+export const revalidate = 1800; // ISR 30 minutes (aligned with scraper cadence)
 
 const PAGE_SIZE = 20;
 
@@ -189,6 +189,7 @@ export async function generateMetadata({
     type: parsed.transaction === 'vente' ? 'sale' : 'rent',
     houseType: parsed.category || 'all',
     q: queryLocation,
+    revalidateSeconds: 1800,
   });
 
   const metrics = computePriceMetrics(result.properties);
@@ -262,6 +263,7 @@ export default async function ImmobilierProgrammaticPage({
     type: apiType,
     houseType: parsed.category || 'all',
     q: queryLocation,
+    revalidateSeconds: 1800,
   });
 
   // If a deep combination has 0 matches right now, load fallback nearby listings for user helpfulness
@@ -272,6 +274,7 @@ export default async function ImmobilierProgrammaticPage({
       limit: 8,
       type: apiType,
       q: parsed.location ? parsed.location.query : undefined,
+      revalidateSeconds: 1800,
     });
     fallbackProperties = broader.properties;
     if (fallbackProperties.length === 0) {
@@ -279,6 +282,7 @@ export default async function ImmobilierProgrammaticPage({
         page: 1,
         limit: 8,
         type: apiType,
+        revalidateSeconds: 1800,
       });
       fallbackProperties = broadest.properties;
     }

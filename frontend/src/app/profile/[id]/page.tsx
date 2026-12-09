@@ -10,7 +10,7 @@ import {
   truncateSeoText,
 } from '@/lib/seo';
 
-export const revalidate = 600; // ISR 10 minutes
+export const revalidate = 3600; // ISR 1 hour
 
 export async function generateMetadata({
   params,

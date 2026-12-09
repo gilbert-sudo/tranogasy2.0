@@ -27,7 +27,7 @@ import {
   safeJsonLd,
 } from '@/lib/seo';
 
-export const revalidate = 600;
+export const revalidate = 1800; // ISR 30 minutes (aligned with scraper cadence)
 
 export const metadata: Metadata = {
   title: 'Immobilier Madagascar — Location & Vente par Quartier à Antananarivo',
@@ -72,8 +72,8 @@ const CATEGORY_ICONS = {
 
 export default async function ImmobilierHubPage() {
   const [rentResult, saleResult, popularCities] = await Promise.all([
-    fetchServerProperties({ page: 1, limit: 8, type: 'rent' }),
-    fetchServerProperties({ page: 1, limit: 4, type: 'sale' }),
+    fetchServerProperties({ page: 1, limit: 8, type: 'rent', revalidateSeconds: 1800 }),
+    fetchServerProperties({ page: 1, limit: 4, type: 'sale', revalidateSeconds: 1800 }),
     fetchServerPopularCities(50),
   ]);
 

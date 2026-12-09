@@ -9,7 +9,7 @@ import {
   safeJsonLd,
 } from '@/lib/seo';
 
-export const revalidate = 120;
+export const revalidate = 300; // ISR 5 minutes
 
 export const metadata: Metadata = {
   alternates: {

@@ -2,7 +2,14 @@ import * as crypto from 'crypto';
 import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Bucket, Storage } from '@google-cloud/storage';
-import sharp from 'sharp';
+import * as sharpNs from 'sharp';
+import type sharpDefault from 'sharp';
+
+// backend/tsconfig.json uses module=commonjs without esModuleInterop, so default-importing
+// CommonJS `sharp` produces `sharp_1.default` (undefined at runtime). Unwrap safely for both CJS & ESM.
+const sharp: typeof sharpDefault =
+  (sharpNs as unknown as { default?: typeof sharpDefault }).default ??
+  (sharpNs as unknown as typeof sharpDefault);
 
 export interface ImageContactBox {
   ymin: number; // 0..1000
@@ -22,6 +29,12 @@ export interface VisionInlineImage {
   mimeType: string;
   base64Data: string;
 }
+
+const PROPERTY_IMAGE_MAX_DIM = 1280;
+const ADMIN_IMAGE_MAX_DIM = 1440;
+const AVATAR_IMAGE_MAX_DIM = 256;
+const PROPERTY_IMAGE_WEBP_QUALITY = 80;
+const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 @Injectable()
 export class FbGcsService implements OnModuleInit {
@@ -128,9 +141,57 @@ export class FbGcsService implements OnModuleInit {
   }
 
   /**
+   * Optimizes an uploaded/scraped image once on the backend (EXIF auto-rotate,
+   * downscale to maxDim, strip metadata, encode as WebP) so unoptimized <Image>
+   * renders fast on mobile networks without Vercel Image Optimization.
+   */
+  async optimizeImageBuffer(
+    buffer: Buffer,
+    fallbackContentType: string,
+    sourceUrl = '',
+    options?: {
+      maxDim?: number;
+      quality?: number;
+      fit?: 'inside' | 'cover';
+    },
+  ): Promise<{ buffer: Buffer; contentType: string; ext: string }> {
+    const maxDim = options?.maxDim ?? PROPERTY_IMAGE_MAX_DIM;
+    const quality = options?.quality ?? PROPERTY_IMAGE_WEBP_QUALITY;
+    const fit = options?.fit ?? 'inside';
+
+    try {
+      const optimized = await sharp(buffer)
+        .rotate()
+        .resize({
+          width: maxDim,
+          height: maxDim,
+          fit,
+          withoutEnlargement: true,
+        })
+        .webp({ quality, effort: 4 })
+        .toBuffer();
+
+      return {
+        buffer: optimized,
+        contentType: 'image/webp',
+        ext: 'webp',
+      };
+    } catch (err) {
+      this.logger.warn(
+        `Sharp WebP optimization skipped (keeping original): ${(err as Error).message}`,
+      );
+      return {
+        buffer,
+        contentType: fallbackContentType,
+        ext: this.getExtFromContentType(fallbackContentType, sourceUrl),
+      };
+    }
+  }
+
+  /**
    * Server-side irreversible pixel redaction of phone numbers / contact watermarks on property photos.
-   * Crops each detected contact bounding box (0..1000 scale), applies a heavy blur + dark frosted mask,
-   * and composites it back onto the image so public users cannot inspect or download unblurred contacts.
+   * Normalizes & downscales the image first, crops each detected contact bounding box (0..1000 scale),
+   * applies a heavy blur + dark frosted mask, composites it back, and outputs compact WebP.
    */
   async redactImageBuffer(
     buffer: Buffer,
@@ -144,24 +205,31 @@ export class FbGcsService implements OnModuleInit {
     }
 
     try {
-      const baseImg = sharp(buffer).rotate();
-      const meta = await baseImg.metadata();
-      const imgW = meta.width || 0;
-      const imgH = meta.height || 0;
+      const { data: normBuf, info } = await sharp(buffer)
+        .rotate()
+        .resize({
+          width: PROPERTY_IMAGE_MAX_DIM,
+          height: PROPERTY_IMAGE_MAX_DIM,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .toBuffer({ resolveWithObject: true });
+
+      const imgW = info.width || 0;
+      const imgH = info.height || 0;
       if (imgW < 16 || imgH < 16) {
         return { buffer, redacted: false };
       }
 
       if (spec.isFullContactCard) {
-        const blurredFull = await baseImg
+        const blurredFull = await sharp(normBuf)
           .blur(32)
           .modulate({ brightness: 0.55 })
-          .jpeg({ quality: 84 })
+          .webp({ quality: 78, effort: 4 })
           .toBuffer();
-        return { buffer: blurredFull, redacted: true, mimeType: 'image/jpeg' };
+        return { buffer: blurredFull, redacted: true, mimeType: 'image/webp' };
       }
 
-      const normBuf = await baseImg.toBuffer();
       const overlays: Array<{ input: Buffer; left: number; top: number }> = [];
 
       for (const box of spec.boxes || []) {
@@ -201,10 +269,10 @@ export class FbGcsService implements OnModuleInit {
 
       const redactedBuffer = await sharp(normBuf)
         .composite(overlays)
-        .jpeg({ quality: 86 })
+        .webp({ quality: PROPERTY_IMAGE_WEBP_QUALITY, effort: 4 })
         .toBuffer();
 
-      return { buffer: redactedBuffer, redacted: true, mimeType: 'image/jpeg' };
+      return { buffer: redactedBuffer, redacted: true, mimeType: 'image/webp' };
     } catch (err) {
       this.logger.warn(`Image contact redaction skipped: ${(err as Error).message}`);
       return { buffer, redacted: false };
@@ -242,6 +310,7 @@ export class FbGcsService implements OnModuleInit {
     }
 
     let redacted = false;
+    let ext: string;
     if (redactionSpec) {
       const redResult = await this.redactImageBuffer(buffer, redactionSpec);
       buffer = redResult.buffer;
@@ -251,7 +320,19 @@ export class FbGcsService implements OnModuleInit {
       }
     }
 
-    const ext = redacted ? 'jpg' : this.getExtFromContentType(contentType, url);
+    if (redacted) {
+      ext = this.getExtFromContentType(contentType, url);
+    } else {
+      const optimized = await this.optimizeImageBuffer(buffer, contentType, url, {
+        maxDim: PROPERTY_IMAGE_MAX_DIM,
+        quality: PROPERTY_IMAGE_WEBP_QUALITY,
+        fit: 'inside',
+      });
+      buffer = optimized.buffer;
+      contentType = optimized.contentType;
+      ext = optimized.ext;
+    }
+
     const objectPath = `fb-ingested/${safePostId}_${Date.now()}_${idx}${redacted ? '_redacted' : ''}.${ext}`;
     const file = this.bucket!.file(objectPath);
 
@@ -259,7 +340,7 @@ export class FbGcsService implements OnModuleInit {
       contentType,
       resumable: false,
       metadata: {
-        cacheControl: 'public, max-age=31536000',
+        cacheControl: IMMUTABLE_CACHE_CONTROL,
         metadata: {
           source: 'fb-ingestion',
           canonicalPostId: safePostId,
@@ -435,20 +516,25 @@ export class FbGcsService implements OnModuleInit {
         throw new Error(`Unexpected avatar content-type: ${contentType}`);
       }
 
-      const buffer = Buffer.from(await res.arrayBuffer());
-      if (buffer.length < 300) {
-        throw new Error(`Downloaded avatar too small (${buffer.length} bytes)`);
+      const rawBuffer = Buffer.from(await res.arrayBuffer());
+      if (rawBuffer.length < 300) {
+        throw new Error(`Downloaded avatar too small (${rawBuffer.length} bytes)`);
       }
 
-      const ext = this.getExtFromContentType(contentType, avatarUrl);
-      const objectPath = `fb-avatars/${safeKey}.${ext}`;
+      const optimized = await this.optimizeImageBuffer(rawBuffer, contentType, avatarUrl, {
+        maxDim: AVATAR_IMAGE_MAX_DIM,
+        quality: 80,
+        fit: 'cover',
+      });
+
+      const objectPath = `fb-avatars/${safeKey}.${optimized.ext}`;
       const file = this.bucket.file(objectPath);
 
-      await file.save(buffer, {
-        contentType,
+      await file.save(optimized.buffer, {
+        contentType: optimized.contentType,
         resumable: false,
         metadata: {
-          cacheControl: 'public, max-age=31536000',
+          cacheControl: IMMUTABLE_CACHE_CONTROL,
           metadata: {
             source: 'fb-avatar',
             authorKey: safeKey,
@@ -508,8 +594,13 @@ export class FbGcsService implements OnModuleInit {
     try {
       outputBuffer = await sharp(rawBuffer)
         .rotate()
-        .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 84, mozjpeg: true })
+        .resize({
+          width: ADMIN_IMAGE_MAX_DIM,
+          height: ADMIN_IMAGE_MAX_DIM,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: PROPERTY_IMAGE_WEBP_QUALITY, effort: 4 })
         .toBuffer();
     } catch (err) {
       throw new BadRequestException(
@@ -518,17 +609,17 @@ export class FbGcsService implements OnModuleInit {
     }
 
     const suffix = crypto.randomBytes(6).toString('hex');
-    const objectPath = `fb-ingested/admin_${Date.now()}_${suffix}.jpg`;
+    const objectPath = `fb-ingested/admin_${Date.now()}_${suffix}.webp`;
     const file = this.bucket.file(objectPath);
 
     await file.save(outputBuffer, {
-      contentType: 'image/jpeg',
+      contentType: 'image/webp',
       resumable: false,
       metadata: {
-        cacheControl: 'public, max-age=31536000',
+        cacheControl: IMMUTABLE_CACHE_CONTROL,
         metadata: {
           source: 'admin-manual-upload',
-          originalName: String(input?.fileName || 'upload.jpg').slice(0, 120),
+          originalName: String(input?.fileName || 'upload.webp').slice(0, 120),
         },
       },
     });

@@ -35,10 +35,13 @@ export async function POST(req: NextRequest) {
     const gcsFileName = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${sanitizedName}`;
 
     const gcsFile = bucket.file(gcsFileName);
+    const contentType = file.type || (gcsFileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg');
 
     await gcsFile.save(buffer, {
+      contentType,
       metadata: {
-        contentType: file.type || 'image/jpeg',
+        contentType,
+        cacheControl: 'public, max-age=31536000, immutable',
       },
       resumable: false,
     });

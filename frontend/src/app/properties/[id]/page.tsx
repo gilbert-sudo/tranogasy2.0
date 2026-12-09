@@ -17,7 +17,7 @@ import {
   safeJsonLd,
 } from '@/lib/seo';
 
-export const revalidate = 300; // ISR 5 minutes
+export const revalidate = 3600; // ISR 1 hour (client hook refreshes viewer-specific state live)
 
 export async function generateMetadata({
   params,
@@ -111,6 +111,7 @@ export default async function PropertyPage({
       type: property.type === 'sale' ? 'sale' : 'rent',
       houseType: canonicalType || 'all',
       q: relatedQuery,
+      revalidateSeconds: 3600,
     });
     relatedProperties = relatedResult.properties;
 
@@ -120,6 +121,7 @@ export default async function PropertyPage({
         limit: 6,
         type: property.type === 'sale' ? 'sale' : 'rent',
         q: locationMatch?.query,
+        revalidateSeconds: 3600,
       });
       relatedProperties = broader.properties;
     }

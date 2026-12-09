@@ -27,27 +27,61 @@ function getImageApiOrigin(): string {
   return '';
 }
 
+let cachedWebpEncodeSupport: boolean | null = null;
+
+function supportsCanvasWebpEncoding(): boolean {
+  if (cachedWebpEncodeSupport !== null) return cachedWebpEncodeSupport;
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    cachedWebpEncodeSupport = canvas
+      .toDataURL('image/webp')
+      .startsWith('data:image/webp');
+  } catch {
+    cachedWebpEncodeSupport = false;
+  }
+  return cachedWebpEncodeSupport;
+}
+
+function replaceFileExtension(fileName: string, mimeType: string): string {
+  const lowerMime = mimeType.toLowerCase();
+  const ext = lowerMime.includes('webp')
+    ? 'webp'
+    : lowerMime.includes('png')
+      ? 'png'
+      : 'jpg';
+  const baseName = fileName.replace(/\.[^/.]+$/, '') || 'image';
+  return `${baseName}.${ext}`;
+}
+
 export const imageService = {
   /**
-   * Compresses an image client-side and uploads it to Google Cloud Storage with real-time stage progress.
+   * Compresses an image client-side (WebP when supported by the browser/WebView,
+   * otherwise JPEG) and uploads it to Google Cloud Storage with real-time stage progress.
    */
   uploadImageToGCS: async (
     file: File,
     onProgress?: (progress: number, stage: 'compressing' | 'uploading' | 'done') => void
   ): Promise<{ src: string; fileName: string; name: string }> => {
-    // 1. Client-side compression
+    // 1. Client-side compression (optimizes once before GCS upload so images serve fast unoptimized)
     onProgress?.(20, 'compressing');
 
+    const targetMimeType = supportsCanvasWebpEncoding() ? 'image/webp' : 'image/jpeg';
     const compressionOptions = {
-      maxSizeMB: 0.25,
-      maxWidthOrHeight: 1920,
+      maxSizeMB: 0.22,
+      maxWidthOrHeight: 1600,
+      initialQuality: 0.82,
       useWebWorker: true,
-      fileType: file.type || 'image/jpeg',
+      fileType: targetMimeType,
     };
 
     let fileToUpload: File | Blob = file;
     try {
-      fileToUpload = await imageCompression(file, compressionOptions);
+      const compressed = await imageCompression(file, compressionOptions);
+      // Guard against browsers that silently fall back to an inflated PNG blob
+      fileToUpload = compressed.size <= file.size || file.size > 350 * 1024 ? compressed : file;
       onProgress?.(45, 'uploading');
     } catch (compressionErr) {
       console.warn('Image compression skipped/fallback to original:', compressionErr);
@@ -56,8 +90,10 @@ export const imageService = {
     }
 
     // 2. Upload to Next.js API route connecting to Google Cloud Storage
+    const resolvedMimeType = fileToUpload.type || file.type || 'image/jpeg';
+    const uploadFileName = replaceFileExtension(file.name || 'image.jpg', resolvedMimeType);
     const formData = new FormData();
-    formData.append('file', fileToUpload, file.name);
+    formData.append('file', fileToUpload, uploadFileName);
 
     onProgress?.(65, 'uploading');
 
