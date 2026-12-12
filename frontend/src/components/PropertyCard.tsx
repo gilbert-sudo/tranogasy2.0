@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useEffect, useCallback, memo } from 'react';
+import { useEffect, memo } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { BedDouble, Bath, Maximize, MapPin, Heart, Check, ChevronLeft, ChevronRight, Grid2X2 } from 'lucide-react';
+import { BedDouble, Bath, Maximize, MapPin, Heart, Check, Grid2X2, Images } from 'lucide-react';
 import { getHouseTypeLabel, isCommercialHouseType } from '@/lib/propertyTypes';
 import {
   FaCar, FaMotorcycle, FaWifi, FaParking, FaShieldAlt, FaSwimmingPool, FaHotTub, FaBed, FaShower
@@ -21,7 +21,6 @@ import { TfiLayoutSidebarLeft } from "react-icons/tfi";
 import { usePropertyStore } from '@/store/propertyStore';
 import { useFavoriteStore } from '@/store/favoriteStore';
 import { useFavorite } from '@/hooks/useFavorite';
-import { useHorizontalSwipeCarousel } from '@/hooks/useHorizontalSwipeCarousel';
 import { useUserStore } from '@/store/userStore';
 import { useModalStore } from '@/store/modalStore';
 import { usePropertyDetailModalStore } from '@/store/propertyDetailModalStore';
@@ -163,61 +162,16 @@ function PropertyCardComponent({ property, priority = false }: PropertyProps) {
     !(explicitPrice && Number(explicitPrice) > 0) &&
     Boolean(fallbackEstimatedPrice && Number(fallbackEstimatedPrice) > 0);
   
-  const images = property.images && property.images.length > 0 
+  const allImages = property.images && property.images.length > 0
     ? property.images
-        .slice(0, 3)
         .map((img: any) => (typeof img === 'string' ? img : img?.src))
-        .filter(Boolean)
-    : ['/icon-logo.png'];
+        .filter((src: unknown): src is string => typeof src === 'string' && src.length > 0)
+    : [];
 
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [loadedIndices, setLoadedIndices] = useState<number[]>([0]);
-
-  const preloadAdjacentIndices = useCallback(
-    (centerIdx: number) => {
-      setLoadedIndices((prev) => {
-        const nextSet = new Set(prev);
-        nextSet.add(centerIdx);
-        if (centerIdx + 1 < images.length) nextSet.add(centerIdx + 1);
-        if (centerIdx - 1 >= 0) nextSet.add(centerIdx - 1);
-        return nextSet.size === prev.length ? prev : Array.from(nextSet);
-      });
-    },
-    [images.length]
-  );
-
-  const updateCurrentIndex = useCallback(
-    (newIndex: number) => {
-      setCurrentIndex(newIndex);
-      preloadAdjacentIndices(newIndex);
-    },
-    [preloadAdjacentIndices]
-  );
-
-  const {
-    bindViewport: bindCardViewport,
-    bindTrack: bindCardTrack,
-    shouldSuppressClick: shouldSuppressCardClick,
-  } = useHorizontalSwipeCarousel({
-    itemCount: images.length,
-    currentIndex,
-    onIndexChange: updateCurrentIndex,
-    horizontalBias: 0.82,
-    decisionSlopPx: 6,
-    onTouchInteractionStart: () => preloadAdjacentIndices(currentIndex),
-  });
-
-  const nextImage = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (currentIndex < images.length - 1) updateCurrentIndex(currentIndex + 1);
-  };
-  
-  const prevImage = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (currentIndex > 0) updateCurrentIndex(currentIndex - 1);
-  };
+  const hasRealImages = allImages.length > 0;
+  const displayImages = allImages.slice(0, 3);
+  const extraImagesCount = Math.max(0, allImages.length - displayImages.length);
+  const altBase = `${property.title}${property.city?.fokontany ? ` à ${property.city.fokontany}` : ''}`;
 
   const activeFeatures = property.features 
     ? Object.entries(property.features)
@@ -242,11 +196,6 @@ function PropertyCardComponent({ property, priority = false }: PropertyProps) {
     : extractSurfaceFromText(property.description);
 
   const handleCardClick = (e: React.MouseEvent) => {
-    if (shouldSuppressCardClick()) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
     // Let browser handle new tab actions (Ctrl+Click, Cmd+Click, middle click, etc.)
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
@@ -258,8 +207,14 @@ function PropertyCardComponent({ property, priority = false }: PropertyProps) {
     const imgWrapper = cardEl.querySelector(`[data-property-card-image="${property._id}"]`) as HTMLElement | null;
     if (imgWrapper) {
       const rect = imgWrapper.getBoundingClientRect();
-      const imgEl = imgWrapper.querySelector('img') as HTMLImageElement | null;
-      const activeSrc = imgEl?.currentSrc || imgEl?.src || images[currentIndex] || images[0] || (property.images && property.images[0]) || '';
+      const imgEl = (imgWrapper.querySelector('[data-bento-hero="true"] img') ||
+        imgWrapper.querySelector('img')) as HTMLImageElement | null;
+      const activeSrc =
+        imgEl?.currentSrc ||
+        imgEl?.src ||
+        displayImages[0] ||
+        (property.images && property.images[0]) ||
+        '';
       transitionOrigin = {
         rect: {
           top: rect.top,
@@ -268,7 +223,7 @@ function PropertyCardComponent({ property, priority = false }: PropertyProps) {
           height: rect.height,
         },
         src: typeof activeSrc === 'string' ? activeSrc : (activeSrc as any)?.src || '',
-        borderRadius: window.getComputedStyle(imgWrapper).borderRadius || '1.5rem 1.5rem 0 0',
+        borderRadius: window.getComputedStyle(imgWrapper).borderRadius || '1.5rem',
       };
     }
 
@@ -284,134 +239,151 @@ function PropertyCardComponent({ property, priority = false }: PropertyProps) {
     >
       <div className="flex h-full flex-col overflow-hidden rounded-3xl bg-zinc-50 shadow-sm border border-zinc-200 transition-transform hover:-translate-y-1 hover:shadow-md dark:bg-zinc-800 dark:border-zinc-700 relative">
         <div 
-          ref={bindCardViewport}
           data-property-card-image={property._id}
-          data-horizontal-carousel="true"
-          className="relative h-48 w-full overflow-hidden rounded-t-3xl bg-zinc-200 dark:bg-zinc-700 group select-none"
-          style={{ touchAction: 'pan-y' }}
+          className="relative aspect-[4/3] w-full overflow-hidden rounded-3xl bg-zinc-50 dark:bg-zinc-800 group select-none"
         >
-          <div 
-            ref={bindCardTrack}
-            className="flex h-full w-full will-change-transform"
-            style={{ transform: `translate3d(-${currentIndex * 100}%, 0, 0)` }}
-          >
-            {images.map((img, idx) => {
-              const shouldRenderImage = loadedIndices.includes(idx);
-              return (
-                <div key={idx} className="relative h-full w-full shrink-0">
-                  {shouldRenderImage && (
-                    <Image
-                      src={img}
-                      alt={`${property.title}${property.city?.fokontany ? ` à ${property.city.fokontany}` : ''} - Photo ${idx + 1}`}
-                      fill
-                      priority={priority && idx === 0}
-                      sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                      className="object-cover"
-                    />
+          {!hasRealImages ? (
+            <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-br from-zinc-100 via-zinc-200/70 to-zinc-200 dark:from-zinc-800 dark:via-zinc-800 dark:to-zinc-900">
+              <Image
+                src="/icon-logo.png"
+                alt={property.title}
+                width={88}
+                height={88}
+                className="object-contain opacity-40"
+              />
+            </div>
+          ) : displayImages.length === 1 ? (
+            /* Single Photo: Generous Editorial 4:3 Hero */
+            <div
+              data-bento-hero="true"
+              className="relative h-full w-full overflow-hidden bg-zinc-200 dark:bg-zinc-700"
+            >
+              <Image
+                src={displayImages[0]}
+                alt={`${altBase} - Photo 1`}
+                fill
+                priority={priority}
+                sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1280px) 33vw, 25vw"
+                className="object-cover object-center contrast-[1.02] saturate-[1.04] transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+              />
+            </div>
+          ) : displayImages.length === 2 ? (
+            /* Two Photos: Asymmetric 56/44 Editorial Split */
+            <div className="grid h-full w-full grid-cols-[1.28fr_1fr] gap-[2px] bg-zinc-50 dark:bg-zinc-800">
+              {displayImages.map((img, tileIdx) => (
+                <div
+                  key={tileIdx}
+                  data-bento-hero={tileIdx === 0 ? 'true' : undefined}
+                  className="relative h-full w-full overflow-hidden bg-zinc-200 dark:bg-zinc-700 group/tile"
+                >
+                  <Image
+                    src={img}
+                    alt={`${altBase} - Photo ${tileIdx + 1}`}
+                    fill
+                    priority={priority && tileIdx === 0}
+                    sizes={
+                      tileIdx === 0
+                        ? '(max-width: 640px) 58vw, (max-width: 1024px) 30vw, 20vw'
+                        : '(max-width: 640px) 44vw, (max-width: 1024px) 22vw, 15vw'
+                    }
+                    className="object-cover object-center contrast-[1.02] saturate-[1.04] transition-transform duration-500 ease-out group-hover/tile:scale-[1.04]"
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            /* 3+ Photos: Signature Smart Bento Mosaic (65% Left Hero + 2 Equal 50/50 Stacked Right Tiles) */
+            <div className="grid h-full w-full grid-cols-[1.85fr_1fr] gap-[2px] bg-zinc-50 dark:bg-zinc-800">
+              {/* Left 65% Hero Tile */}
+              <div
+                data-bento-hero="true"
+                className="relative h-full w-full overflow-hidden bg-zinc-200 dark:bg-zinc-700 group/tile"
+              >
+                <Image
+                  src={displayImages[0]}
+                  alt={`${altBase} - Photo 1`}
+                  fill
+                  priority={priority}
+                  sizes="(max-width: 640px) 66vw, (max-width: 1024px) 34vw, 22vw"
+                  className="object-cover object-center contrast-[1.02] saturate-[1.04] transition-transform duration-500 ease-out group-hover/tile:scale-[1.04]"
+                />
+              </div>
+
+              {/* Right 35% Stacked Tiles — Exact 50/50 Split */}
+              <div className="grid h-full w-full grid-rows-2 gap-[2px] bg-zinc-50 dark:bg-zinc-800">
+                <div className="relative h-full w-full overflow-hidden bg-zinc-200 dark:bg-zinc-700 group/tile">
+                  <Image
+                    src={displayImages[1]}
+                    alt={`${altBase} - Photo 2`}
+                    fill
+                    priority={priority}
+                    sizes="(max-width: 640px) 36vw, (max-width: 1024px) 18vw, 12vw"
+                    className="object-cover object-center contrast-[1.02] saturate-[1.04] transition-transform duration-500 ease-out group-hover/tile:scale-[1.05]"
+                  />
+                </div>
+                <div className="relative h-full w-full overflow-hidden bg-zinc-200 dark:bg-zinc-700 group/tile">
+                  <Image
+                    src={displayImages[2]}
+                    alt={`${altBase} - Photo 3`}
+                    fill
+                    priority={priority}
+                    sizes="(max-width: 640px) 36vw, (max-width: 1024px) 18vw, 12vw"
+                    className="object-cover object-center contrast-[1.02] saturate-[1.04] transition-transform duration-500 ease-out group-hover/tile:scale-[1.05]"
+                  />
+                  {/* Frosted Glass +N Counter Pill — Concentrically Inset Inside Bottom-Right Radius */}
+                  {extraImagesCount > 0 && (
+                    <div className="pointer-events-none absolute bottom-3 right-3 z-10 inline-flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-0.5 text-[11px] font-bold tracking-tight text-white backdrop-blur-md border border-white/25 shadow-[0_4px_12px_rgba(0,0,0,0.3)]">
+                      <Images className="h-3 w-3 opacity-90" />
+                      <span>+{extraImagesCount}</span>
+                    </div>
                   )}
                 </div>
-              );
-            })}
-          </div>
-
-          {/* Carousel Controls */}
-          {images.length > 1 && (
-            <>
-              <button 
-                onMouseEnter={prevImage}
-                onClick={(e) => { e.preventDefault(); e.stopPropagation(); prevImage(e); }}
-                className={`absolute left-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-white/80 dark:bg-zinc-900/80 text-zinc-800 dark:text-zinc-200 border border-white/80 dark:border-white/10 shadow-sm backdrop-blur-md transition-all hover:scale-105 active:scale-90 opacity-0 group-hover:opacity-100 ${currentIndex === 0 ? 'hidden' : ''}`}
-                aria-label="Image précédente"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button 
-                onMouseEnter={nextImage}
-                onClick={(e) => { e.preventDefault(); e.stopPropagation(); nextImage(e); }}
-                className={`absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-white/80 dark:bg-zinc-900/80 text-zinc-800 dark:text-zinc-200 border border-white/80 dark:border-white/10 shadow-sm backdrop-blur-md transition-all hover:scale-105 active:scale-90 opacity-0 group-hover:opacity-100 ${currentIndex === images.length - 1 ? 'hidden' : ''}`}
-                aria-label="Image suivante"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-              
-              {/* Dots */}
-              <div className="absolute bottom-7 left-1/2 flex -translate-x-1/2 items-center gap-1.5 z-10 px-2 py-0.5 rounded-full bg-black/30 backdrop-blur-sm border border-white/10">
-                {images.map((_, idx) => (
-                  <div 
-                    key={idx} 
-                    onMouseEnter={() => updateCurrentIndex(idx)}
-                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); updateCurrentIndex(idx); }}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${idx === currentIndex ? 'w-3.5 bg-white shadow-xs' : 'w-1.5 bg-white/50'}`}
-                  />
-                ))}
               </div>
-            </>
+            </div>
           )}
-          
-          {/* Depth vignette under the curved separation */}
-          <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/35 via-black/15 to-transparent pointer-events-none z-[5]" />
 
-          {/* Badges */}
-          <div className={`absolute top-3 left-3 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shadow-sm ${
-            property.type === 'rent'
-              ? 'bg-brand-green text-white'
-              : 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-xs'
-          }`}>
-            {property.type === 'rent' ? 'Location' : 'Vente'}
-          </div>
-          <div
-            className="absolute top-3 right-3 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md border border-white/10"
-            title={formatExactPublicationDateTime(property.created_at) ? `Publiée le ${formatExactPublicationDateTime(property.created_at)}` : undefined}
-            suppressHydrationWarning
-          >
-            {formatPublicationDateTime(property.created_at, { compact: true })}
+          {/* Feather-Light Top Scrim for Badge & Heart Legibility */}
+          <div className="absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/25 via-black/5 to-transparent pointer-events-none z-[5]" />
+
+          {/* Crisp Architectural Inner Rim Highlight Across All 4 Rounded Corners */}
+          <div className="pointer-events-none absolute inset-0 rounded-3xl ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.08] z-[6]" />
+
+          {/* Top-Left Editorial Badge Rail (Keeps Top-Right Bento Tile Completely Unobstructed) */}
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 max-w-[calc(100%-56px)]">
+            <div className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider shadow-sm ${
+              property.type === 'rent'
+                ? 'bg-brand-green text-white'
+                : 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 shadow-xs'
+            }`}>
+              {property.type === 'rent' ? 'Location' : 'Vente'}
+            </div>
+            <div
+              className="truncate rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-medium text-white/95 backdrop-blur-md border border-white/15"
+              title={formatExactPublicationDateTime(property.created_at) ? `Publiée le ${formatExactPublicationDateTime(property.created_at)}` : undefined}
+              suppressHydrationWarning
+            >
+              {formatPublicationDateTime(property.created_at, { compact: true })}
+            </div>
           </div>
 
-          {/* Favorite Button (Borderless & Backgroundless with Red Heart) */}
+          {/* Top-Right Favorite Button (Airbnb-Style Placement — Zero Collision with +N Badge) */}
           <button 
             onClick={handleFavoriteClick}
-            className="group absolute bottom-6 right-3 z-20 flex h-9 w-9 cursor-pointer items-center justify-center p-0 transition-transform duration-200 active:scale-75 focus:outline-none"
+            className="group/fav absolute top-2.5 right-2.5 z-20 flex h-9 w-9 cursor-pointer items-center justify-center p-0 transition-transform duration-200 active:scale-75 focus:outline-none"
             aria-label="Ajouter aux favoris"
           >
             <Heart 
               className={`h-6 w-6 transition-all duration-300 ${
                 isFavorite 
                   ? 'fill-brand-red text-brand-red stroke-brand-red scale-110 drop-shadow-[0_2px_8px_rgba(236,28,36,0.45)]' 
-                  : 'fill-black/25 text-white stroke-white stroke-[2] drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)] group-hover:scale-110 group-hover:fill-black/40'
+                  : 'fill-black/25 text-white stroke-white stroke-[2] drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] group-hover/fav:scale-110 group-hover/fav:fill-black/40'
               }`} 
             />
           </button>
         </div>
 
-        {/* Text Area: S-Shaped Curved Overlap Sheet with 3D Elevation */}
-        <div className="relative z-10 -mt-5 flex flex-col flex-1 rounded-tl-none rounded-tr-3xl bg-zinc-50 dark:bg-zinc-800 p-3.5 pt-4 shadow-[0_-8px_20px_rgba(0,0,0,0.12),0_-2px_6px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[0_-8px_24px_rgba(0,0,0,0.55),0_-2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.12)] border-t border-black/[0.08] dark:border-white/[0.10]">
-          {/* Inverted Concave Corner on Upper Left Side with 3D Drop Shadow & Specular Bevel */}
-          <svg 
-            className="absolute bottom-full left-0 w-6 h-6 pointer-events-none -mb-px overflow-visible [filter:drop-shadow(0_-5px_8px_rgba(0,0,0,0.12))] dark:[filter:drop-shadow(0_-5px_10px_rgba(0,0,0,0.5))]" 
-            viewBox="0 0 24 24" 
-            fill="none" 
-            xmlns="http://www.w3.org/2000/svg"
-            aria-hidden="true"
-          >
-            <path 
-              d="M 24,24 A 24,24 0 0,1 0,0 L 0,24 Z" 
-              className="fill-zinc-50 dark:fill-zinc-800" 
-            />
-            {/* Ambient contact edge */}
-            <path 
-              d="M 24,24 A 24,24 0 0,1 0,0" 
-              className="stroke-black/[0.12] dark:stroke-black/60" 
-              strokeWidth="1.5" 
-              fill="none" 
-            />
-            {/* Crisp specular rim highlight */}
-            <path 
-              d="M 24,24 A 24,24 0 0,1 0,0" 
-              className="stroke-white/80 dark:stroke-white/20" 
-              strokeWidth="1" 
-              fill="none" 
-            />
-          </svg>
+        {/* Text Area */}
+        <div className="relative z-10 flex flex-col flex-1 bg-zinc-50 dark:bg-zinc-800 p-3.5 pt-3">
 
           {/* Top line: Title & Price */}
           <div className="flex items-start justify-between gap-2">

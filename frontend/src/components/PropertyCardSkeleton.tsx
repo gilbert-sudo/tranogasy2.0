@@ -3,14 +3,21 @@ import React from 'react';
 export default function PropertyCardSkeleton() {
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-3xl bg-zinc-50 shadow-sm border border-zinc-200 dark:bg-zinc-850 dark:border-zinc-800 animate-pulse relative">
-      {/* Media placeholder */}
-      <div className="relative h-48 w-full bg-zinc-200 dark:bg-zinc-800">
-        <div className="absolute top-3 left-3 h-5 w-16 rounded-full bg-zinc-300 dark:bg-zinc-700" />
-        <div className="absolute top-3 right-3 h-5 w-20 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+      {/* Media placeholder — matches Smart Bento Mosaic 4:3 geometry */}
+      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-3xl bg-zinc-50 dark:bg-zinc-850 grid grid-cols-[1.85fr_1fr] gap-[2px]">
+        <div className="relative h-full w-full bg-zinc-200 dark:bg-zinc-800" />
+        <div className="grid h-full w-full grid-rows-2 gap-[2px]">
+          <div className="h-full w-full bg-zinc-200 dark:bg-zinc-800" />
+          <div className="h-full w-full bg-zinc-200 dark:bg-zinc-800" />
+        </div>
+        <div className="absolute top-3 left-3 flex items-center gap-1.5">
+          <div className="h-5 w-16 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+          <div className="h-5 w-20 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+        </div>
       </div>
 
-      {/* Info card overlap */}
-      <div className="relative z-10 -mt-5 flex flex-col flex-1 rounded-tr-3xl bg-zinc-50 dark:bg-zinc-850 p-3.5 pt-4 border-t border-black/[0.05] dark:border-white/[0.05]">
+      {/* Info area */}
+      <div className="relative z-10 flex flex-col flex-1 bg-zinc-50 dark:bg-zinc-850 p-3.5 pt-3">
         {/* Top row: Title + Price */}
         <div className="flex items-center justify-between gap-2">
           <div className="h-4 w-3/5 rounded-md bg-zinc-200 dark:bg-zinc-700" />
