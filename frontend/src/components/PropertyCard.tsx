@@ -105,6 +105,7 @@ interface PropertyProps {
       fokontany?: string;
     } | null;
     images?: Array<string | { src?: string }>;
+    imageCount?: number;
     features?: Record<string, boolean>;
     created_at?: string;
     owner?: {
@@ -170,7 +171,8 @@ function PropertyCardComponent({ property, priority = false }: PropertyProps) {
 
   const hasRealImages = allImages.length > 0;
   const displayImages = allImages.slice(0, 3);
-  const extraImagesCount = Math.max(0, allImages.length - displayImages.length);
+  const totalImagesCount = Math.max(allImages.length, Number(property.imageCount) || 0);
+  const extraImagesCount = Math.max(0, totalImagesCount - displayImages.length);
   const altBase = `${property.title}${property.city?.fokontany ? ` à ${property.city.fokontany}` : ''}`;
 
   const activeFeatures = property.features 

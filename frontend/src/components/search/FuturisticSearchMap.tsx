@@ -30,8 +30,33 @@ import {
   DEFAULT_ANTANANARIVO_CENTER,
   formatRadiusLabel,
 } from '@/store/searchStore';
+import { DEFAULT_MARKET } from '@/lib/markets';
 
 const GOOGLE_MAP_ID = '80e7a8f8db80acb5';
+
+// Soft Antananarivo map bounds (padded slightly beyond Grand Tana districts for fluid panning)
+const MARKET_MAP_RESTRICTION: google.maps.MapRestriction = {
+  latLngBounds: {
+    south: DEFAULT_MARKET.bounds.south - 0.08,
+    west: DEFAULT_MARKET.bounds.west - 0.08,
+    north: DEFAULT_MARKET.bounds.north + 0.08,
+    east: DEFAULT_MARKET.bounds.east + 0.08,
+  },
+  strictBounds: false,
+};
+
+function resolvePinPriceInfo(prop: any): { amount: number | null; isEstimated: boolean } {
+  const explicit = prop?.type === 'sale' ? Number(prop?.price || 0) : Number(prop?.rent || 0);
+  if (explicit > 0) {
+    return { amount: explicit, isEstimated: false };
+  }
+  const estimated =
+    prop?.type === 'sale' ? Number(prop?.estimatedPrice || 0) : Number(prop?.estimatedRent || 0);
+  if (estimated > 0) {
+    return { amount: estimated, isEstimated: true };
+  }
+  return { amount: null, isEstimated: false };
+}
 
 interface MapBoundsLiteral {
   north: number;
@@ -88,8 +113,8 @@ function estimateMarkerPixelBox(
   }
 
   const prop = item.property;
-  const displayPrice = prop?.type === 'sale' ? prop?.price : prop?.rent;
-  const priceText = formatCompactPrice(displayPrice);
+  const { amount: displayPrice, isEstimated } = resolvePinPriceInfo(prop);
+  const priceText = `${isEstimated && displayPrice ? '~' : ''}${formatCompactPrice(displayPrice)}`;
   const hasRooms = Number(prop?.rooms) > 0;
   const hasTop = Boolean(prop?.topProperty);
 
@@ -376,8 +401,7 @@ function computeViewportClusters(
     }
 
     const priceVal =
-      prop._effectivePrice ??
-      (prop.type === 'sale' ? Number(prop.price) || 0 : Number(prop.rent) || 0);
+      prop._effectivePrice ?? (resolvePinPriceInfo(prop).amount || 0);
 
     // Keep the currently selected property as an unclustered individual badge so it's always highlighted
     if (isSelected) {
@@ -556,8 +580,11 @@ const PropertyBadgeMarker = memo(function PropertyBadgeMarker({
   );
   const isHighlighted = isSelected || isHoveredFromList;
 
-  const displayPrice = property.type === 'sale' ? property.price : property.rent;
-  const formattedPrice = useMemo(() => formatCompactPrice(displayPrice), [displayPrice]);
+  const { amount: displayPrice, isEstimated } = resolvePinPriceInfo(property);
+  const formattedPrice = useMemo(
+    () => `${isEstimated && displayPrice ? '~' : ''}${formatCompactPrice(displayPrice)}`,
+    [displayPrice, isEstimated]
+  );
   const isSale = property.type === 'sale';
 
   const handleClick = useCallback(() => {
@@ -710,6 +737,7 @@ const PropertyClusterMarker = memo(function PropertyClusterMarker({
 
 interface FuturisticSearchMapProps {
   properties: any[];
+  isLoading?: boolean;
   selectedPropertyId: string | null;
   hoveredPropertyId?: string | null;
   onSelectProperty: (property: any) => void;
@@ -852,6 +880,7 @@ function MapCameraSync({
 
 function FuturisticSearchMapComponent({
   properties,
+  isLoading = false,
   selectedPropertyId,
   onSelectProperty,
   mapCenter,
@@ -1040,8 +1069,9 @@ function FuturisticSearchMapComponent({
     <div className="relative w-full h-full overflow-hidden bg-zinc-200 dark:bg-zinc-950 select-none font-outfit">
       <Map
         defaultCenter={mapCenter || DEFAULT_ANTANANARIVO_CENTER}
-        defaultZoom={mapZoom || 13}
-        minZoom={6}
+        defaultZoom={mapZoom || DEFAULT_MARKET.defaultZoom}
+        minZoom={DEFAULT_MARKET.minZoom}
+        restriction={MARKET_MAP_RESTRICTION}
         mapId={GOOGLE_MAP_ID}
         mapTypeId={mapTypeId}
         gestureHandling="greedy"
@@ -1164,6 +1194,18 @@ function FuturisticSearchMapComponent({
           );
         })}
       </Map>
+
+      {/* ── Non-blocking subtle loading pill (only visible on cold start before first snapshot arrives) ── */}
+      {isLoading && properties.length === 0 && (
+        <div className="pointer-events-none absolute top-[calc(8.25rem+var(--ios-safe-top))] sm:top-[calc(9.25rem+var(--ios-safe-top))] left-1/2 -translate-x-1/2 z-20 animate-glass-island">
+          <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/92 dark:bg-zinc-900/92 backdrop-blur-2xl border border-white/85 dark:border-white/15 shadow-[0_12px_32px_rgba(0,0,0,0.16)]">
+            <span className="w-2.5 h-2.5 rounded-full bg-brand-green animate-ping" />
+            <span className="text-xs font-medium text-zinc-800 dark:text-zinc-100 tracking-wide">
+              Chargement des biens à Antananarivo…
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* ── Radar Click Mode Floating Banner ── */}
       {isRadarClickMode && (

@@ -11,10 +11,8 @@ const popularCities = [
   { _id: '64f75284ef8f606073e981ef', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Renivohitra', commune: '1er Arrondissement', fokontany: 'Analakely', coords: { lat: -18.9075, lng: 47.5244 } },
   { _id: '64f75284ef8f606073e981f0', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Renivohitra', commune: '3ème Arrondissement', fokontany: 'Ankorondrano', coords: { lat: -18.8895, lng: 47.5228 } },
   { _id: '64f75284ef8f606073e981f1', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Atsimondrano', commune: 'Tanjombato', fokontany: 'Tanjombato', coords: { lat: -18.9667, lng: 47.5333 } },
-  { _id: '64f75284ef8f606073e981f2', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Avaradrano', commune: 'Talatamaty', fokontany: 'Talatamaty', coords: { lat: -18.8417, lng: 47.4583 } },
-  { _id: '64f75284ef8f606073e981f3', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Avaradrano', commune: 'Ivato', fokontany: 'Ivato Aéroport', coords: { lat: -18.7969, lng: 47.4788 } },
-  { _id: '64f75284ef8f606073e981f4', province: 'Toamasina', region: 'Atsinanana', district: 'Toamasina I', commune: 'Toamasina', fokontany: 'Bazar Be', coords: { lat: -18.1492, lng: 49.4023 } },
-  { _id: '64f75284ef8f606073e981f5', province: 'Mahajanga', region: 'Boeny', district: 'Mahajanga I', commune: 'Mahajanga', fokontany: 'Bord de la mer', coords: { lat: -15.7167, lng: 46.3167 } },
+  { _id: '64f75284ef8f606073e981f2', province: 'Antananarivo', region: 'Analamanga', district: 'Ambohidratrimo', commune: 'Talatamaty', fokontany: 'Talatamaty', coords: { lat: -18.8417, lng: 47.4583 } },
+  { _id: '64f75284ef8f606073e981f3', province: 'Antananarivo', region: 'Analamanga', district: 'Ambohidratrimo', commune: 'Ivato', fokontany: 'Ivato Aéroport', coords: { lat: -18.7969, lng: 47.4788 } },
 ];
 
 export async function GET(req: NextRequest) {

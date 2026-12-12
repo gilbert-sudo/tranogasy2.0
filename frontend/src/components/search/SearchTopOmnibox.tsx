@@ -24,6 +24,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { cityService, CityLocation, removeDiacritics } from '@/services/city.service';
+import { DEFAULT_MARKET } from '@/lib/markets';
 import {
   SearchFilters,
   OfferTypeFilter,
@@ -132,7 +133,8 @@ function SearchTopOmniboxComponent({
     return true;
   }, [placesLib]);
 
-  // Load popular cities and preload local Madagascar Fokontany index for 0ms instant search
+  // Load popular cities (defer local Antananarivo Fokontany JSON until user actually focuses search input
+  // so initial /search mount dedicates 100% bandwidth & CPU to map tiles and property pins)
   useEffect(() => {
     let mounted = true;
     cityService.getPopularCities(8).then((cities) => {
@@ -140,7 +142,6 @@ function SearchTopOmniboxComponent({
         setPopularCities(cities);
       }
     });
-    cityService.preloadLocalCities();
     return () => {
       mounted = false;
     };
@@ -224,6 +225,7 @@ function SearchTopOmniboxComponent({
           {
             input: clean,
             componentRestrictions: { country: 'mg' },
+            locationRestriction: DEFAULT_MARKET.bounds,
           },
           (predictions, status) => {
             // Guard against race conditions if user typed something new while waiting
@@ -594,7 +596,7 @@ function SearchTopOmniboxComponent({
               placeholder={
                 filters.searchPlaceName
                   ? 'Affiner par mot-clé…'
-                  : 'Quartier, lieu Google, mot-clé ou n° bien...'
+                  : 'Quartier ou lieu à Antananarivo, n° bien...'
               }
               className="flex-1 min-w-0 bg-transparent text-[15px] font-normal tracking-wide text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 outline-none"
             />
@@ -753,7 +755,7 @@ function SearchTopOmniboxComponent({
                   <div className="px-1.5 sm:px-2 py-1 flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-light uppercase tracking-wider sm:tracking-widest text-zinc-400">
                     <span className="flex items-center gap-1.5 min-w-0 truncate">
                       <Compass className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                      <span className="truncate">Lieux Google Maps (Madagascar)</span>
+                      <span className="truncate">Lieux Google Maps (Antananarivo)</span>
                     </span>
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 shrink-0 whitespace-nowrap">
                       Radar GPS

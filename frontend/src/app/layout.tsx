@@ -184,6 +184,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="fr" data-platform={APP_PLATFORM} suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://maps.googleapis.com" />
+        <link rel="preconnect" href="https://maps.gstatic.com" crossOrigin="anonymous" />
+      </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${outfit.variable} antialiased`}
       >

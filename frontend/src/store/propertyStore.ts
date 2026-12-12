@@ -60,6 +60,10 @@ export const usePropertyStore = create<PropertyStore>((set, get) => ({
     const propId = property._id || property.id;
     set((state) => {
       const existing = state.properties[propId];
+      // Never let a slim map summary overwrite an already-loaded full property record
+      if (existing && !existing._slim && property._slim) {
+        return state;
+      }
       // Prevent a stale locked property object from overwriting an already-unlocked one
       if (existing && existing.contactLocked === false && property.contactLocked === true) {
         return {
@@ -84,6 +88,10 @@ export const usePropertyStore = create<PropertyStore>((set, get) => ({
       properties.forEach((p) => {
         const propId = p?._id || p?.id;
         if (p && propId) {
+          const existing = newProps[propId];
+          if (existing && !existing._slim && p._slim) {
+            return;
+          }
           newProps[propId] = p;
         }
       });

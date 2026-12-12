@@ -577,6 +577,10 @@ export class UsersService {
 
     await this.userModel.findByIdAndDelete(userObjectId).exec();
 
+    if (ownedPropertyIds.length > 0) {
+      this.propertiesService.notifyCatalogChanged?.();
+    }
+
     return {
       deleted: true,
       message: 'Votre compte et vos données associées ont été supprimés définitivement.',

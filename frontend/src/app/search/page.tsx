@@ -1,12 +1,20 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import SearchEngineShell from '@/components/search/SearchEngineShell';
-import { SITE_LOCALE, SITE_NAME, SITE_URL } from '@/lib/seo';
+import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
+import {
+  SITE_LOCALE,
+  SITE_NAME,
+  SITE_URL,
+  fetchServerMapIndex,
+} from '@/lib/seo';
+
+export const revalidate = 60; // ISR 60s — instant server-hydrated map catalog on Web
 
 export const metadata: Metadata = {
-  title: 'Recherche & Carte Interactive Immobilière à Madagascar',
+  title: 'Recherche & Carte Interactive Immobilière à Antananarivo',
   description:
-    'Explorez plus de 14 000 annonces par mois : maisons, appartements, villas, bureaux et tsena à louer ou à vendre à Antananarivo et Madagascar sur la carte interactive TranoGasy.',
+    'Explorez en temps réel les maisons, appartements, villas, bureaux et tsena récents à louer ou à vendre à Antananarivo sur la carte interactive TranoGasy.',
   alternates: {
     canonical: `${SITE_URL}/search`,
   },
@@ -15,23 +23,23 @@ export const metadata: Metadata = {
     locale: SITE_LOCALE,
     siteName: SITE_NAME,
     url: `${SITE_URL}/search`,
-    title: 'Recherche & Carte Interactive Immobilière — TranoGasy Madagascar',
+    title: 'Recherche & Carte Interactive Immobilière — Antananarivo | TranoGasy',
     description:
-      'Filtrez par quartier, budget en Ariary, nombre de pièces, accès voiture, JIRAMA et rayon géographique sur notre carte interactive.',
+      'Filtrez par quartier d’Antananarivo, budget en Ariary, nombre de pièces, accès voiture, JIRAMA et rayon géographique sur notre carte interactive.',
     images: [
       {
         url: `${SITE_URL}/opengraph-image`,
         width: 1200,
         height: 630,
-        alt: 'TranoGasy — Carte Interactive Immobilière Madagascar',
+        alt: 'TranoGasy — Carte Interactive Immobilière Antananarivo',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Recherche & Carte Interactive Immobilière — TranoGasy Madagascar',
+    title: 'Recherche & Carte Interactive Immobilière — Antananarivo | TranoGasy',
     description:
-      'Explorez les propriétés à louer et à vendre à Madagascar sur la carte interactive TranoGasy.',
+      'Explorez les propriétés récentes à louer et à vendre à Antananarivo sur la carte interactive TranoGasy.',
     images: [`${SITE_URL}/opengraph-image`],
   },
 };
@@ -52,14 +60,16 @@ function SearchLoadingFallback() {
   );
 }
 
-export default function SearchPage() {
+export default async function SearchPage() {
+  const initialSnapshot = await fetchServerMapIndex(DEFAULT_MARKET_SLUG, 60);
+
   return (
     <>
       <h1 className="sr-only">
-        Recherche immobilière et carte interactive à Madagascar — TranoGasy
+        Recherche immobilière et carte interactive à Antananarivo — TranoGasy
       </h1>
       <Suspense fallback={<SearchLoadingFallback />}>
-        <SearchEngineShell />
+        <SearchEngineShell initialSnapshot={initialSnapshot} />
       </Suspense>
     </>
   );

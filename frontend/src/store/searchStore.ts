@@ -142,6 +142,9 @@ interface SearchStoreState {
   mapTypeId: 'roadmap' | 'hybrid';
   userLocation: { lat: number; lng: number } | null;
   catalogProperties: any[];
+  catalogVersion: number;
+  catalogEtag: string | null;
+  catalogSyncedAt: number;
   isInitialized: boolean;
 
   // Synchronous Setters
@@ -169,6 +172,7 @@ interface SearchStoreState {
   setMapTypeId: (type: 'roadmap' | 'hybrid') => void;
   setUserLocation: (coords: { lat: number; lng: number } | null) => void;
   setCatalogProperties: (properties: any[]) => void;
+  setCatalogMeta: (meta: { version: number; etag: string | null; syncedAt: number }) => void;
   setIsInitialized: (init: boolean) => void;
 }
 
@@ -186,6 +190,9 @@ export const useSearchStore = create<SearchStoreState>((set) => ({
   mapTypeId: 'roadmap',
   userLocation: null,
   catalogProperties: [],
+  catalogVersion: 0,
+  catalogEtag: null,
+  catalogSyncedAt: 0,
   isInitialized: false,
 
   setFilter: (key, value) =>
@@ -282,6 +289,8 @@ export const useSearchStore = create<SearchStoreState>((set) => ({
   setMapTypeId: (mapTypeId) => set({ mapTypeId }),
   setUserLocation: (userLocation) => set({ userLocation }),
   setCatalogProperties: (catalogProperties) => set({ catalogProperties }),
+  setCatalogMeta: ({ version, etag, syncedAt }) =>
+    set({ catalogVersion: version, catalogEtag: etag, catalogSyncedAt: syncedAt }),
   setIsInitialized: (isInitialized) => set({ isInitialized }),
 }));
 

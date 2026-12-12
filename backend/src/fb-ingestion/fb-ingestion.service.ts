@@ -19,6 +19,7 @@ import {
   resolveAuthSecret,
   signAuthToken,
 } from '../common/phone.util';
+import { isPropertyTimeExpired } from '../common/property-freshness.util';
 import {
   getRequiredMissingSpecs,
   isCommercialHouseType,
@@ -2492,6 +2493,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         gcsImages: gcsUpload.uploadedUrls,
         aiConfidence: parsedResult.aiConfidence,
         extracted: extractedPayload,
+        datePosted: post.datePosted,
       },
       config,
     );
@@ -3001,6 +3003,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       gcsImages?: string[];
       aiConfidence?: 'high' | 'medium' | 'low' | string;
       extracted?: Record<string, any>;
+      datePosted?: Date | string | null;
     },
     config?: Partial<FbIngestionConfig> | null,
     options?: { forceAutoEnabled?: boolean },
@@ -3067,6 +3070,21 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       topCityScore >= 85 ||
       hasCity;
     const priceOk = hasExplicitPrice || (allowEstimatedPrice && hasEstimatedPrice);
+
+    // Freshness guard: never auto-publish stale Facebook posts older than 30d (rent) / 60d (sale)
+    if (
+      candidateLike.datePosted &&
+      isPropertyTimeExpired({
+        type: ex.type,
+        created_at: candidateLike.datePosted,
+      })
+    ) {
+      return {
+        workflowLane: 'fast_check',
+        eligibleForAutoApprove: false,
+        reason: null,
+      };
+    }
 
     if (autoEnabled && confidenceOk && scoreOk && locationReliable && priceOk) {
       return {
@@ -4415,6 +4433,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
 
     if (candidate.publishedPropertyId) {
       await this.propertyModel.findByIdAndDelete(candidate.publishedPropertyId);
+      this.propertiesService?.notifyCatalogChanged?.();
     }
 
     if (this.groupModel?.updateOne) {

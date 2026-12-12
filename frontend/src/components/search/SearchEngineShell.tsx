@@ -29,6 +29,8 @@ import {
   getNextSearchRadius,
 } from '@/store/searchStore';
 import { mapCategoryQueryParam } from '@/lib/propertyTypes';
+import type { MapIndexPayload } from '@/lib/mapCatalogCache';
+import { DEFAULT_MARKET, resolveFrontendMarket } from '@/lib/markets';
 import FuturisticSearchMap from './FuturisticSearchMap';
 import SearchTopOmnibox from './SearchTopOmnibox';
 import SearchFloatingBottomHud from './SearchFloatingBottomHud';
@@ -43,19 +45,6 @@ const GOOGLE_MAPS_API_KEY =
   process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ||
   'AIzaSyBPQYtD-cm2GmdJGXhFcD7_2vXTkyPXqOs';
 
-const MADAGASCAR_CITY_COORDS: Record<string, { lat: number; lng: number; zoom: number }> = {
-  antananarivo: { lat: -18.8875, lng: 47.5237, zoom: 13 },
-  toamasina: { lat: -18.1492, lng: 49.4023, zoom: 13 },
-  antsirabe: { lat: -19.8659, lng: 47.0333, zoom: 13 },
-  mahajanga: { lat: -15.7167, lng: 46.3167, zoom: 13 },
-  fianarantsoa: { lat: -21.4527, lng: 47.0857, zoom: 13 },
-  toliara: { lat: -23.35, lng: 43.6667, zoom: 13 },
-  antsiranana: { lat: -12.2787, lng: 49.2917, zoom: 13 },
-  'nosy be': { lat: -13.3167, lng: 48.2667, zoom: 12 },
-};
-
-const FALLBACK_COORDS = { lat: -18.8792, lng: 47.5079 };
-
 const SORT_OPTIONS: { id: SearchSortBy; label: string }[] = [
   { id: 'relevance', label: 'Pertinence' },
   { id: 'newest', label: 'Plus récents' },
@@ -66,7 +55,13 @@ const SORT_OPTIONS: { id: SearchSortBy; label: string }[] = [
 
 const CARDS_BATCH_SIZE = 25;
 
-export default function SearchEngineShell() {
+interface SearchEngineShellProps {
+  initialSnapshot?: MapIndexPayload | null;
+}
+
+export default function SearchEngineShell({
+  initialSnapshot = null,
+}: SearchEngineShellProps) {
   const searchParams = useSearchParams();
   const initializedFromUrlRef = useRef(false);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -104,7 +99,7 @@ export default function SearchEngineShell() {
     setMapZoom,
     setMapTypeId,
     locateUserAndCenter,
-  } = usePropertySearch();
+  } = usePropertySearch(initialSnapshot, DEFAULT_MARKET.slug);
 
   // Reset progressive list window when filters or viewMode change
   useEffect(() => {
@@ -186,20 +181,9 @@ export default function SearchEngineShell() {
     }
 
     if (cityParam) {
-      const cleanCity = cityParam.split(',')[0].trim().toLowerCase();
-      const cityTarget = MADAGASCAR_CITY_COORDS[cleanCity];
-      if (cityTarget) {
-        setMapCenter({ lat: cityTarget.lat, lng: cityTarget.lng });
-        setMapZoom(cityTarget.zoom);
-        if (cleanCity !== 'antananarivo') {
-          setLocationZone(
-            { lat: cityTarget.lat, lng: cityTarget.lng },
-            cityParam.split(',')[0].trim(),
-            null,
-            5000
-          );
-        }
-      }
+      const targetMarket = resolveFrontendMarket(cityParam);
+      setMapCenter(targetMarket.center);
+      setMapZoom(targetMarket.defaultZoom);
     }
 
     if (modeParam && ['map', 'split', 'list', 'feed'].includes(modeParam)) {
@@ -319,6 +303,7 @@ export default function SearchEngineShell() {
           <div className="relative w-full h-[100dvh] overflow-hidden select-none">
             <FuturisticSearchMap
               properties={canvasProperties}
+              isLoading={isLoading}
               selectedPropertyId={selectedPropertyId}
               onSelectProperty={handleSelectPropertyObject}
               mapCenter={mapCenter}
@@ -523,6 +508,7 @@ export default function SearchEngineShell() {
                 <div className="relative w-full h-full rounded-[2.5rem] overflow-hidden border border-zinc-200/80 dark:border-white/10 shadow-[0_20px_60px_rgba(0,0,0,0.12)]">
                   <FuturisticSearchMap
                     properties={filteredProperties}
+                    isLoading={isLoading}
                     selectedPropertyId={selectedPropertyId}
                     onSelectProperty={handleSelectPropertyObject}
                     mapCenter={mapCenter}
@@ -585,7 +571,7 @@ export default function SearchEngineShell() {
                   </p>
                 ) : (
                   <p className="hidden sm:block font-outfit font-light text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Exploration sur tout Madagascar • Tri intelligent en temps réel
+                    Grand Antananarivo • Annonces fraîches vérifiées en temps réel
                   </p>
                 )}
               </div>

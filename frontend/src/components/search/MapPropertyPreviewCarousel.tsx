@@ -187,8 +187,19 @@ function MapPropertyPreviewCarouselComponent({
             typeof rawImg === 'string'
               ? rawImg
               : rawImg?.src || '/icon-logo.png';
+          const explicitPrice =
+            property.type === 'sale' ? Number(property.price || 0) : Number(property.rent || 0);
+          const fallbackEstimated =
+            property.type === 'sale'
+              ? Number(property.estimatedPrice || 0)
+              : Number(property.estimatedRent || 0);
           const displayPrice =
-            property.type === 'sale' ? property.price : property.rent;
+            explicitPrice > 0
+              ? explicitPrice
+              : fallbackEstimated > 0
+              ? fallbackEstimated
+              : null;
+          const isEstimatedDisplay = explicitPrice <= 0 && fallbackEstimated > 0;
           const isFav = Boolean(favorites[property._id]);
 
           return (
@@ -241,7 +252,7 @@ function MapPropertyPreviewCarouselComponent({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm sm:text-base font-medium text-brand-green tracking-tight truncate">
                       {displayPrice
-                        ? `${formatNumberWithSpaces(displayPrice)} Ar`
+                        ? `${isEstimatedDisplay ? '~' : ''}${formatNumberWithSpaces(displayPrice)} Ar`
                         : 'Prix sur dmd'}
                       {property.type === 'rent' && (
                         <span className="text-[10px] font-light text-zinc-400">

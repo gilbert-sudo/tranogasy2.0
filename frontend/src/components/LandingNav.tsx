@@ -19,20 +19,10 @@ import { useModalStore } from '@/store/modalStore';
 import { useUserStore } from '@/store/userStore';
 import { usePropertyStore } from '@/store/propertyStore';
 import { SEARCH_CATEGORY_OPTIONS } from '@/lib/propertyTypes';
+import { DEFAULT_MARKET, MADAGASCAR_MARKETS } from '@/lib/markets';
+import { propertyService } from '@/services/property.service';
 
 const SCROLL_THRESHOLD = 180;
-
-// Available locations
-const CITIES = [
-  'Antananarivo, Madagascar',
-  'Toamasina, Madagascar',
-  'Antsirabe, Madagascar',
-  'Mahajanga, Madagascar',
-  'Fianarantsoa, Madagascar',
-  'Toliara, Madagascar',
-  'Antsiranana, Madagascar',
-  'Nosy Be, Madagascar',
-];
 
 export default function LandingNav() {
   const router = useRouter();
@@ -40,10 +30,37 @@ export default function LandingNav() {
   const [scrollProgress, setScrollProgress] = useState(0);
   const activeCategory = usePropertyStore((state) => state.activeCategory);
   const setActiveCategory = usePropertyStore((state) => state.setActiveCategory);
-  const [selectedLocation, setSelectedLocation] = useState('Antananarivo, Madagascar');
+  const [selectedLocation, setSelectedLocation] = useState(DEFAULT_MARKET.displayName);
   const [isLocationOpen, setIsLocationOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const hasWarmedSearchRef = useRef(false);
+
+  const warmSearchExperience = useCallback(() => {
+    if (hasWarmedSearchRef.current) return;
+    hasWarmedSearchRef.current = true;
+    try {
+      router.prefetch('/search');
+    } catch {
+      // Ignore prefetch errors on static export
+    }
+    propertyService.prefetchMapIndex(DEFAULT_MARKET.slug).catch(() => {});
+  }, [router]);
+
+  // Speculatively pre-warm /search route + Antananarivo map snapshot during idle time on homepage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(() => warmSearchExperience(), { timeout: 2200 });
+      return () => w.cancelIdleCallback?.(idleId);
+    }
+    const timer = setTimeout(warmSearchExperience, 1500);
+    return () => clearTimeout(timer);
+  }, [warmSearchExperience]);
 
   const launchSearchEngine = useCallback(
     (opts?: { openFilters?: boolean; queryOverride?: string; categoryOverride?: string; focusSearch?: boolean }) => {
@@ -291,26 +308,37 @@ export default function LandingNav() {
                       Sélectionner une ville
                     </div>
                     <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto scrollbar-hide">
-                      {CITIES.map((city) => (
-                        <button
-                          key={city}
-                          type="button"
-                          onClick={() => {
-                            setSelectedLocation(city);
-                            setIsLocationOpen(false);
-                          }}
-                          className={`flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl text-left transition-colors cursor-pointer ${
-                            selectedLocation === city
-                              ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white font-semibold'
-                              : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
-                          }`}
-                        >
-                          <span className="truncate">{city}</span>
-                          {selectedLocation === city && (
-                            <Check className="h-3.5 w-3.5 text-zinc-900 dark:text-white flex-shrink-0" />
-                          )}
-                        </button>
-                      ))}
+                      {MADAGASCAR_MARKETS.map((market) => {
+                        const isSelected = selectedLocation === market.displayName;
+                        return (
+                          <button
+                            key={market.slug}
+                            type="button"
+                            disabled={!market.enabled}
+                            onClick={() => {
+                              if (!market.enabled) return;
+                              setSelectedLocation(market.displayName);
+                              setIsLocationOpen(false);
+                            }}
+                            className={`flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-xl text-left transition-colors ${
+                              !market.enabled
+                                ? 'text-zinc-400 dark:text-zinc-500 cursor-not-allowed opacity-75'
+                                : isSelected
+                                ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white font-semibold cursor-pointer'
+                                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer'
+                            }`}
+                          >
+                            <span className="truncate">{market.displayName}</span>
+                            {!market.enabled ? (
+                              <span className="px-1.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[9px] font-semibold uppercase tracking-wider text-zinc-400 shrink-0">
+                                Bientôt
+                              </span>
+                            ) : isSelected ? (
+                              <Check className="h-3.5 w-3.5 text-brand-green flex-shrink-0" />
+                            ) : null}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -504,26 +532,37 @@ export default function LandingNav() {
                           Sélectionner une ville
                         </div>
                         <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto scrollbar-hide">
-                          {CITIES.map((city) => (
-                            <button
-                              key={city}
-                              type="button"
-                              onClick={() => {
-                                setSelectedLocation(city);
-                                setIsLocationOpen(false);
-                              }}
-                              className={`flex items-center justify-between px-3 py-2 text-xs font-medium rounded-xl text-left transition-colors cursor-pointer ${
-                                selectedLocation === city
-                                  ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white font-semibold'
-                                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50'
-                              }`}
-                            >
-                              <span className="truncate">{city}</span>
-                              {selectedLocation === city && (
-                                <Check className="h-3.5 w-3.5 text-zinc-900 dark:text-white flex-shrink-0" />
-                              )}
-                            </button>
-                          ))}
+                          {MADAGASCAR_MARKETS.map((market) => {
+                            const isSelected = selectedLocation === market.displayName;
+                            return (
+                              <button
+                                key={market.slug}
+                                type="button"
+                                disabled={!market.enabled}
+                                onClick={() => {
+                                  if (!market.enabled) return;
+                                  setSelectedLocation(market.displayName);
+                                  setIsLocationOpen(false);
+                                }}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-xl text-left transition-colors ${
+                                  !market.enabled
+                                    ? 'text-zinc-400 dark:text-zinc-500 cursor-not-allowed opacity-75'
+                                    : isSelected
+                                    ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white font-semibold cursor-pointer'
+                                    : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer'
+                                }`}
+                              >
+                                <span className="truncate">{market.displayName}</span>
+                                {!market.enabled ? (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[9px] font-semibold uppercase tracking-wider text-zinc-400 shrink-0">
+                                    Bientôt
+                                  </span>
+                                ) : isSelected ? (
+                                  <Check className="h-3.5 w-3.5 text-brand-green flex-shrink-0" />
+                                ) : null}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -597,6 +636,8 @@ export default function LandingNav() {
             >
               {/* Search input pill */}
               <div
+                onMouseEnter={warmSearchExperience}
+                onTouchStart={warmSearchExperience}
                 onClick={() => launchSearchEngine({ focusSearch: true })}
                 className={`flex-1 min-w-0 flex items-center h-12 md:h-13 rounded-full pl-4 pr-2
                   bg-white/75 dark:bg-zinc-800/60 backdrop-blur-xl
@@ -683,6 +724,8 @@ export default function LandingNav() {
               <button
                 id="map-search-mode-btn"
                 type="button"
+                onMouseEnter={warmSearchExperience}
+                onTouchStart={warmSearchExperience}
                 onClick={() => launchSearchEngine()}
                 className="flex items-center gap-2.5 h-12 md:h-13 px-5 sm:px-6 rounded-full flex-shrink-0
                   bg-zinc-950 dark:bg-white text-white dark:text-zinc-950

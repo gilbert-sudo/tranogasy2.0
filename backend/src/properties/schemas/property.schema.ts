@@ -150,6 +150,26 @@ export class Property {
   status: string;
 
   /**
+   * Canonical active market slug denormalized from `city` (e.g. `'antananarivo'`, `'toamasina'`, `'other'`).
+   * Indexed for instant per-city public catalog queries and seamless city-by-city expansion.
+   */
+  @Prop({ type: String, required: false, default: null })
+  market: string | null;
+
+  /**
+   * Freshness expiration timestamp (`created_at + 30d` for `rent`, `created_at + 60d` for `sale`).
+   * Indexed so stale listings are excluded via O(log N) range scans without deleting historical rows.
+   */
+  @Prop({ type: Date, required: false, default: null })
+  expiresAt: Date | null;
+
+  /**
+   * Optional timestamp when an owner explicitly renewed/confirmed listing availability.
+   */
+  @Prop({ type: Date, required: false, default: null })
+  refreshedAt: Date | null;
+
+  /**
    * Internal admin differentiator separating organic user-generated listings
    * from scraped Facebook listings and manual admin entries (preserved even after claim).
    */
@@ -192,10 +212,15 @@ export const PropertySchema = SchemaFactory.createForClass(Property);
 PropertySchema.index({ city: 1 });
 PropertySchema.index({ type: 1 });
 PropertySchema.index({ houseType: 1 });
+PropertySchema.index({ market: 1, status: 1, expiresAt: 1, created_at: -1 });
+PropertySchema.index({ market: 1, type: 1, status: 1, expiresAt: 1, created_at: -1 });
+PropertySchema.index({ market: 1, type: 1, houseType: 1, status: 1, expiresAt: 1, created_at: -1 });
 PropertySchema.index({ type: 1, houseType: 1, created_at: -1 });
 PropertySchema.index({ type: 1, created_at: -1 });
+PropertySchema.index({ created_at: -1, qualityScore: -1 });
 PropertySchema.index({ created_at: -1 });
 PropertySchema.index({ status: 1 });
+PropertySchema.index({ expiresAt: 1 });
 PropertySchema.index({ origin: 1, claimStatus: 1 });
 PropertySchema.index({ 'sources.postId': 1 });
 PropertySchema.index({ 'sources.fbUserId': 1 });

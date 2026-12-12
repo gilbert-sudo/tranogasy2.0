@@ -68,6 +68,8 @@ export class ApiError extends Error {
 export interface FetchOptions extends RequestInit {
   params?: Record<string, string>;
   timeoutMs?: number;
+  /** Skip attaching auth headers on public cacheable GET endpoints to prevent CORS preflight. */
+  omitAuth?: boolean;
 }
 
 export async function apiFetch<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
@@ -79,14 +81,21 @@ export async function apiFetch<T>(endpoint: string, options: FetchOptions = {}):
     : cleanEndpoint;
   let url = `${baseUrl}${finalEndpoint}`;
 
-  const { params, timeoutMs = 30000, signal: externalSignal, headers: optionHeaders, ...restOptions } = options;
+  const {
+    params,
+    timeoutMs = 30000,
+    omitAuth = false,
+    signal: externalSignal,
+    headers: optionHeaders,
+    ...restOptions
+  } = options;
 
   if (params) {
     const searchParams = new URLSearchParams(params);
     url += `?${searchParams.toString()}`;
   }
 
-  const { authToken } = getStoredSessionAuth();
+  const { authToken } = omitAuth ? { authToken: undefined } : getStoredSessionAuth();
   const defaultHeaders: HeadersInit = {};
 
   // Only set Content-Type if it's not a GET request

@@ -1,7 +1,19 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import {
+  DEFAULT_MARKET_SLUG,
+  resolveActiveMarketSlug,
+  resolveMarketSlugForCity,
+} from '../common/markets.config';
 import { getPhoneLookupVariants, normalizeMalagasyPhone } from '../common/phone.util';
+import {
+  buildPublicActivePropertyConditions,
+  computePropertyExpiresAt,
+  getEffectiveExpiresAt,
+  isPropertyTimeExpired,
+  isPropertyUnavailableOrExpired,
+} from '../common/property-freshness.util';
 import {
   buildMongoHouseTypeFilter,
   normalizeHouseType,
@@ -18,6 +30,7 @@ import {
 import { City, CityDocument } from '../cities/schemas/city.schema';
 import { Feature, FeatureDocument } from '../features/schemas/feature.schema';
 import { User, UserDocument } from '../users/schemas/user.schema';
+import { PropertiesCatalogCacheService } from './properties-catalog-cache.service';
 import { Counter, CounterDocument } from './schemas/property-counter.schema';
 import { Property, PropertyDocument } from './schemas/property.schema';
 
@@ -29,7 +42,40 @@ export class PropertiesService {
     @InjectModel(City.name) private cityModel: Model<CityDocument>,
     @InjectModel(Feature.name) private featureModel: Model<FeatureDocument>,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
+    @Optional()
+    private readonly catalogCache?: PropertiesCatalogCacheService,
   ) { }
+
+  public notifyCatalogChanged(marketSlug?: string | null): void {
+    this.catalogCache?.scheduleRefresh(marketSlug);
+  }
+
+  private async buildActivePublicConditions(options?: {
+    market?: string | null;
+    type?: string | null;
+  }): Promise<Record<string, any>[]> {
+    const resolvedMarket = resolveActiveMarketSlug(
+      options?.market || DEFAULT_MARKET_SLUG,
+    );
+    let useIndexedFieldsOnly = Boolean(this.catalogCache?.isBackfillCompleted());
+    let fallbackMarketCityIds: Types.ObjectId[] | undefined;
+
+    if (!useIndexedFieldsOnly && this.catalogCache) {
+      await this.catalogCache.ensureCityIndexLoaded();
+      useIndexedFieldsOnly = this.catalogCache.isBackfillCompleted();
+      if (!useIndexedFieldsOnly) {
+        fallbackMarketCityIds = this.catalogCache.getMarketCityIds(resolvedMarket);
+      }
+    }
+
+    return buildPublicActivePropertyConditions({
+      now: new Date(),
+      market: resolvedMarket,
+      type: options?.type,
+      useIndexedFieldsOnly,
+      fallbackMarketCityIds,
+    });
+  }
 
   async generatePropertyNumber(type: string, cityId?: string): Promise<string> {
     const typeCode = type === 'rent' ? 'L' : 'V';
@@ -306,8 +352,27 @@ export class PropertiesService {
       }
     }
 
+    // 8. Denormalize canonical market slug & compute freshness expiration timestamp (30d rent / 60d sale)
+    if (!data.market && data.city) {
+      const cachedMarket = this.catalogCache?.resolveMarketForCityId(data.city);
+      if (cachedMarket) {
+        data.market = cachedMarket;
+      } else if (Types.ObjectId.isValid(data.city)) {
+        const cityMeta = await this.cityModel
+          .findById(data.city, { province: 1, region: 1, district: 1, commune: 1 })
+          .lean()
+          .catch(() => null);
+        data.market = resolveMarketSlugForCity(cityMeta) || 'other';
+      }
+    }
+    if (!data.expiresAt) {
+      data.expiresAt = computePropertyExpiresAt(data.type, data.created_at || new Date());
+    }
+
     const createdProperty = new this.propertyModel(data);
     const saved = await createdProperty.save();
+
+    this.catalogCache?.scheduleRefresh(data.market);
 
     return this.findOne(saved._id.toString());
   }
@@ -333,13 +398,16 @@ export class PropertiesService {
     page: number = 1,
     limit: number = 20,
     viewerUserId?: string,
+    market?: string,
   ) {
     const skip = (page - 1) * limit;
+    const activeConditions = await this.buildActivePublicConditions({ market });
+    const mongoFilter = { $and: activeConditions };
 
     const [[properties, total], viewerHasFullAccess] = await Promise.all([
       Promise.all([
         this.propertyModel
-          .find()
+          .find(mongoFilter)
           .populate('city')
           .populate('features')
           .populate('owner', '_id username avatar coverImage location role phone bio lastConnectedAt created_at')
@@ -347,7 +415,7 @@ export class PropertiesService {
           .skip(skip)
           .limit(limit)
           .lean(),
-        this.propertyModel.countDocuments(),
+        this.propertyModel.countDocuments(mongoFilter),
       ]),
       this.hasFullContactAccess(viewerUserId),
     ]);
@@ -362,10 +430,17 @@ export class PropertiesService {
     };
   }
 
-  async getLatestProperties(limit: number = 10, viewerUserId?: string) {
+  async getLatestProperties(
+    limit: number = 10,
+    viewerUserId?: string,
+    market?: string,
+  ) {
+    const activeConditions = await this.buildActivePublicConditions({ market });
+    const mongoFilter = { $and: activeConditions };
+
     const [props, viewerHasFullAccess] = await Promise.all([
       this.propertyModel
-        .find()
+        .find(mongoFilter)
         .populate('city')
         .populate('features')
         .populate('owner', '_id username avatar coverImage location role phone bio lastConnectedAt created_at')
@@ -381,13 +456,14 @@ export class PropertiesService {
   }
 
   /**
-   * Lean, unpopulated endpoint for XML sitemap generation (thousands of URLs in <150ms).
+   * Lean, unpopulated endpoint for XML sitemap generation (fresh active listings only).
    */
-  async getSitemapEntries(limit: number = 10000) {
+  async getSitemapEntries(limit: number = 10000, market?: string) {
     const safeLimit = Math.min(25000, Math.max(1, Number.isFinite(limit) ? limit : 10000));
+    const activeConditions = await this.buildActivePublicConditions({ market });
     const docs: any[] = await this.propertyModel
       .find(
-        { status: { $nin: ['canceled', 'unavailable'] } },
+        { $and: activeConditions },
         {
           _id: 1,
           updated_at: 1,
@@ -450,7 +526,13 @@ export class PropertiesService {
     const limit = Math.min(500, Math.max(1, parseInt(query.limit, 10) || 250));
     const effectiveViewerId = viewerUserId || undefined;
 
-    const mongoFilter: Record<string, any> = {};
+    const activeConditions = await this.buildActivePublicConditions({
+      market: query.market,
+      type: query.type && query.type !== 'all' ? query.type : null,
+    });
+    const mongoFilter: Record<string, any> = {
+      $and: [...activeConditions],
+    };
 
     if (query.type && query.type !== 'all') {
       mongoFilter.type = query.type;
@@ -747,7 +829,22 @@ export class PropertiesService {
     if (!property) {
       throw new NotFoundException('Property not found');
     }
-    return sanitizePropertyForViewer(property, false, viewerUserId, viewerHasFullAccess);
+    const sanitized = sanitizePropertyForViewer(
+      property,
+      false,
+      viewerUserId,
+      viewerHasFullAccess,
+    );
+    const effectiveExpiresAt = getEffectiveExpiresAt(property);
+    const isExpired = isPropertyTimeExpired(property);
+    const isUnavailable = isPropertyUnavailableOrExpired(property);
+
+    return {
+      ...sanitized,
+      isExpired,
+      isUnavailable,
+      expiresAt: effectiveExpiresAt ? effectiveExpiresAt.toISOString() : null,
+    };
   }
 
   /**
@@ -933,6 +1030,8 @@ export class PropertiesService {
     if (userUpdated) {
       await realUser.save();
     }
+
+    this.catalogCache?.scheduleRefresh();
 
     // Retire empty shadow profiles cleanly so legacy profile URLs forward to the real account
     for (const prevId of previousOwnerIds) {

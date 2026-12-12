@@ -1,4 +1,6 @@
 import { cache } from 'react';
+import type { MapIndexPayload } from '@/lib/mapCatalogCache';
+import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
 import {
   HOUSE_TYPE_VALUES,
   HouseType,
@@ -1403,6 +1405,24 @@ export async function fetchServerProperties(params: {
     params.revalidateSeconds ?? 300,
   );
 }
+
+export const fetchServerMapIndex = cache(
+  async (
+    market: string = DEFAULT_MARKET_SLUG,
+    revalidateSeconds = 60,
+  ): Promise<MapIndexPayload | null> => {
+    if (IS_STATIC_MOBILE_EXPORT) return null;
+    const { data } = await fetchJsonWithTimeout<MapIndexPayload>(
+      `${SERVER_API_BASE}/properties/map-index?market=${encodeURIComponent(market)}`,
+      revalidateSeconds,
+      3500,
+    );
+    if (!data || !Array.isArray(data.items)) {
+      return null;
+    }
+    return data;
+  },
+);
 
 export const fetchServerPopularCities = cache(
   async (limit = 30): Promise<SeoPopularCity[]> => {

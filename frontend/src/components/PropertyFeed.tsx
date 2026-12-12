@@ -610,7 +610,7 @@ export default function PropertyFeed({
           return;
         }
       } catch (err) {
-        console.error('In-flight prefetch error:', err);
+        console.warn('In-flight prefetch warning:', err);
       } finally {
         setIsLoadingMore(false);
         isFetchingRef.current = false;
@@ -672,7 +672,7 @@ export default function PropertyFeed({
         }
       }
     } catch (err) {
-      console.error('Failed to load more properties:', err);
+      console.warn('Failed to load more properties (will retry on next scroll):', err);
     } finally {
       setIsLoadingMore(false);
       isFetchingRef.current = false;

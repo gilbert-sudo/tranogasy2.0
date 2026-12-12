@@ -1,6 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import {
+  DEFAULT_MARKET_SLUG,
+  MARKET_BY_SLUG,
+  resolveActiveMarketSlug,
+} from '../common/markets.config';
 import { City, CityDocument } from './schemas/city.schema';
 
 function calculateHaversineDistance(
@@ -52,31 +57,74 @@ export class CitiesService {
     @InjectModel(City.name) private cityModel: Model<CityDocument>,
   ) {}
 
-  async search(query: string, limit: number = 20): Promise<City[]> {
+  private buildMarketFilter(market?: string, scope?: string): Record<string, any> {
+    if (scope === 'all') {
+      return {};
+    }
+    const marketSlug = resolveActiveMarketSlug(market || DEFAULT_MARKET_SLUG);
+    const config = MARKET_BY_SLUG[marketSlug];
+    const districtRegexes = (config?.matchRules.districts || []).map(
+      (d) => new RegExp(`^${d.replace(/\s+/g, '[\\s\\-]+')}`, 'i'),
+    );
+
+    if (districtRegexes.length === 0) {
+      return { market: marketSlug };
+    }
+
+    return {
+      $or: [
+        { market: marketSlug },
+        {
+          $and: [
+            { $or: [{ market: null }, { market: { $exists: false } }] },
+            { district: { $in: districtRegexes } },
+          ],
+        },
+      ],
+    };
+  }
+
+  async search(
+    query: string,
+    limit: number = 20,
+    market?: string,
+    scope?: string,
+  ): Promise<City[]> {
     if (!query || query.trim().length === 0) {
-      return this.getPopularCities(limit);
+      return this.getPopularCities(limit, market, scope);
     }
 
     const cleanQuery = query.trim();
     const regex = new RegExp(cleanQuery, 'i');
+    const marketFilter = this.buildMarketFilter(market, scope);
 
     return this.cityModel
       .find({
-        $or: [
-          { fokontany: regex },
-          { commune: regex },
-          { district: regex },
-          { region: regex },
+        $and: [
+          marketFilter,
+          {
+            $or: [
+              { fokontany: regex },
+              { commune: regex },
+              { district: regex },
+              { region: regex },
+            ],
+          },
         ],
       })
+      .sort({ 'stats.propertyCount': -1, _id: 1 })
       .limit(limit)
       .lean();
   }
 
-  async getPopularCities(limit: number = 20): Promise<City[]> {
-    // Return cities with properties or top Madagascar areas
+  async getPopularCities(
+    limit: number = 20,
+    market?: string,
+    scope?: string,
+  ): Promise<City[]> {
+    const marketFilter = this.buildMarketFilter(market, scope);
     const cities = await this.cityModel
-      .find()
+      .find(marketFilter)
       .sort({ 'stats.propertyCount': -1, _id: 1 })
       .limit(limit)
       .lean();
@@ -97,7 +145,10 @@ export class CitiesService {
     lng: number,
     maxDistance: number = 25000,
     placeName?: string,
+    market?: string,
+    scope?: string,
   ): Promise<City | null> {
+    const marketFilter = this.buildMarketFilter(market, scope);
     // Latitude delta approx: 1 deg ~ 111,000m
     const latDelta = Math.max(0.2, (maxDistance / 111000) * 1.5);
     const lngDelta = Math.max(
@@ -107,23 +158,33 @@ export class CitiesService {
 
     let candidates = await this.cityModel
       .find({
-        'coords.lat': { $gte: lat - latDelta, $lte: lat + latDelta },
-        'coords.lng': { $gte: lng - lngDelta, $lte: lng + lngDelta },
+        $and: [
+          marketFilter,
+          {
+            'coords.lat': { $gte: lat - latDelta, $lte: lat + latDelta },
+            'coords.lng': { $gte: lng - lngDelta, $lte: lng + lngDelta },
+          },
+        ],
       })
       .lean();
 
     if (candidates.length === 0) {
       candidates = await this.cityModel
         .find({
-          'coords.lat': { $gte: lat - 0.8, $lte: lat + 0.8 },
-          'coords.lng': { $gte: lng - 0.8, $lte: lng + 0.8 },
+          $and: [
+            marketFilter,
+            {
+              'coords.lat': { $gte: lat - 0.8, $lte: lat + 0.8 },
+              'coords.lng': { $gte: lng - 0.8, $lte: lng + 0.8 },
+            },
+          ],
         })
         .limit(100)
         .lean();
     }
 
     if (candidates.length === 0) {
-      candidates = await this.cityModel.find().limit(100).lean();
+      candidates = await this.cityModel.find(marketFilter).limit(100).lean();
     }
 
     if (candidates.length === 0) return null;

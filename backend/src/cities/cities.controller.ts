@@ -6,13 +6,31 @@ export class CitiesController {
   constructor(private readonly citiesService: CitiesService) {}
 
   @Get('search')
-  async search(@Query('q') query: string, @Query('limit') limit?: string) {
-    return this.citiesService.search(query, limit ? parseInt(limit, 10) : 20);
+  async search(
+    @Query('q') query: string,
+    @Query('limit') limit?: string,
+    @Query('market') market?: string,
+    @Query('scope') scope?: string,
+  ) {
+    return this.citiesService.search(
+      query,
+      limit ? parseInt(limit, 10) : 20,
+      market,
+      scope,
+    );
   }
 
   @Get('popular')
-  async getPopular(@Query('limit') limit?: string) {
-    return this.citiesService.getPopularCities(limit ? parseInt(limit, 10) : 20);
+  async getPopular(
+    @Query('limit') limit?: string,
+    @Query('market') market?: string,
+    @Query('scope') scope?: string,
+  ) {
+    return this.citiesService.getPopularCities(
+      limit ? parseInt(limit, 10) : 20,
+      market,
+      scope,
+    );
   }
 
   @Get('nearby')
@@ -21,6 +39,8 @@ export class CitiesController {
     @Query('lng') lng: string,
     @Query('distance') distance?: string,
     @Query('placeName') placeName?: string,
+    @Query('market') market?: string,
+    @Query('scope') scope?: string,
   ) {
     const latNum = parseFloat(lat);
     const lngNum = parseFloat(lng);
@@ -32,6 +52,8 @@ export class CitiesController {
       lngNum,
       distance ? parseFloat(distance) : 25000,
       placeName,
+      market,
+      scope,
     );
   }
 

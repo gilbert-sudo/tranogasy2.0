@@ -27,7 +27,9 @@ async function bootstrap() {
       'x-auth-token',
       'x-admin-secret',
       'x-user-id',
+      'If-None-Match',
     ],
+    exposedHeaders: ['ETag', 'X-Catalog-Version', 'X-Catalog-Count'],
     credentials: true,
   });
 

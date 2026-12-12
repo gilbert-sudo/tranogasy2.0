@@ -15,6 +15,8 @@ function getLocalMadagascarCities(): CityLocation[] {
   }
 
   const possiblePaths = [
+    path.join(process.cwd(), 'public', 'data', 'markets', 'antananarivo.json'),
+    path.join(process.cwd(), 'frontend', 'public', 'data', 'markets', 'antananarivo.json'),
     path.join(process.cwd(), 'public', 'data', 'madagascar.json'),
     path.join(process.cwd(), 'frontend', 'public', 'data', 'madagascar.json'),
     path.join(__dirname, '..', '..', '..', '..', 'public', 'data', 'madagascar.json'),

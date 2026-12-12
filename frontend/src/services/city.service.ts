@@ -1,5 +1,6 @@
 import { apiFetch } from './api';
 import { getDistance } from 'geolib';
+import { DEFAULT_MARKET, DEFAULT_MARKET_SLUG, resolveFrontendMarket } from '@/lib/markets';
 
 export interface CityLocation {
   _id: string;
@@ -110,9 +111,9 @@ const DEFAULT_POPULAR_CITIES: CityLocation[] = [
   { _id: '64f75284ef8f606073e981f0', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Renivohitra', commune: '3ème Arrondissement', fokontany: 'Ankorondrano', coords: { lat: -18.8895, lng: 47.5228 } },
   { _id: '64f75284ef8f606073e981ee', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Renivohitra', commune: '5ème Arrondissement', fokontany: 'Ambatobe', coords: { lat: -18.8711, lng: 47.5512 } },
   { _id: '64f75284ef8f606073e981ec', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Renivohitra', commune: '1er Arrondissement', fokontany: 'Ambatovinaky', coords: { lat: -18.9159, lng: 47.5306 } },
-  { _id: '64f75284ef8f606073e981f2', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Avaradrano', commune: 'Talatamaty', fokontany: 'Talatamaty', coords: { lat: -18.8417, lng: 47.4583 } },
+  { _id: '64f75284ef8f606073e981f2', province: 'Antananarivo', region: 'Analamanga', district: 'Ambohidratrimo', commune: 'Talatamaty', fokontany: 'Talatamaty', coords: { lat: -18.8417, lng: 47.4583 } },
   { _id: '64f75284ef8f606073e981f1', province: 'Antananarivo', region: 'Analamanga', district: 'Antananarivo Atsimondrano', commune: 'Tanjombato', fokontany: 'Tanjombato', coords: { lat: -18.9667, lng: 47.5333 } },
-  { _id: '64f75284ef8f606073e981f4', province: 'Toamasina', region: 'Atsinanana', district: 'Toamasina I', commune: 'Toamasina', fokontany: 'Bazar Be', coords: { lat: -18.1492, lng: 49.4023 } },
+  { _id: '64f75284ef8f606073e981f3', province: 'Antananarivo', region: 'Analamanga', district: 'Ambohidratrimo', commune: 'Ivato', fokontany: 'Ivato Aéroport', coords: { lat: -18.7969, lng: 47.4788 } },
 ];
 
 interface IndexedCityItem {
@@ -182,7 +183,7 @@ export const cityService = {
     return (popularCitiesCache || DEFAULT_POPULAR_CITIES).slice(0, limit);
   },
 
-  preloadLocalCities: async (): Promise<CityLocation[]> => {
+  preloadLocalCities: async (marketSlug: string = DEFAULT_MARKET_SLUG): Promise<CityLocation[]> => {
     if (localCitiesCache && localCitiesCache.length > 0) {
       return localCitiesCache;
     }
@@ -191,10 +192,20 @@ export const cityService = {
     }
     if (typeof window === 'undefined') return [];
 
-    localCitiesPromise = fetch('/data/madagascar.json')
+    const market = resolveFrontendMarket(marketSlug);
+    const primaryUrl = market.cityBundlePath || DEFAULT_MARKET.cityBundlePath;
+
+    localCitiesPromise = fetch(primaryUrl)
       .then(async (res) => {
-        if (!res.ok) return [];
-        const data: CityLocation[] = await res.json();
+        if (!res.ok) {
+          // Graceful fallback to full national bundle if a market-specific bundle is missing
+          const fallbackRes = await fetch('/data/madagascar.json');
+          if (!fallbackRes.ok) return [];
+          return (await fallbackRes.json()) as CityLocation[];
+        }
+        return (await res.json()) as CityLocation[];
+      })
+      .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
           localCitiesCache = data;
           localIndexedCities = buildLocalIndex(data);
@@ -250,7 +261,7 @@ export const cityService = {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 900);
       const data = await apiFetch<CityLocation[]>('/cities/search', {
-        params: { q: clean, limit: limit.toString() },
+        params: { q: clean, limit: limit.toString(), market: DEFAULT_MARKET_SLUG },
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -287,7 +298,7 @@ export const cityService = {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 900);
       const data = await apiFetch<CityLocation[]>('/cities/popular', {
-        params: { limit: limit.toString() },
+        params: { limit: limit.toString(), market: DEFAULT_MARKET_SLUG },
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -338,6 +349,7 @@ export const cityService = {
       const params: Record<string, string> = {
         lat: coords.lat.toString(),
         lng: coords.lng.toString(),
+        market: DEFAULT_MARKET_SLUG,
       };
       if (placeName) params.placeName = placeName;
 

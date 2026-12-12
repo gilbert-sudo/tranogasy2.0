@@ -3,8 +3,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { Share2, Phone, MapPin, Heart, ChevronLeft, BedDouble, Expand, Home, Utensils, Droplets, Grid2X2, ChevronRight, MessageCircle, Send, Layers, Check } from 'lucide-react';
+import { Share2, Phone, MapPin, Heart, ChevronLeft, BedDouble, Expand, Home, Utensils, Droplets, Grid2X2, ChevronRight, MessageCircle, Send, Layers, Check, Clock, Search } from 'lucide-react';
 import { getHouseTypeLabel, isCommercialHouseType } from '@/lib/propertyTypes';
+import { FRESHNESS_POLICY } from '@/lib/markets';
 import {
   FaCar, FaMotorcycle, FaWifi, FaParking, FaShieldAlt, FaSwimmingPool, FaHotTub, FaBed, FaShower
 } from "react-icons/fa";
@@ -250,6 +251,43 @@ function PropertyDetailsContent({
     compact: true,
     floor: property?.floor,
   });
+
+  // Determine whether this listing has passed the freshness window (30d rent / 60d sale) or is marked unavailable
+  const isExpiredListing = (() => {
+    if (property?.isExpired || property?.isUnavailable) return true;
+    if (
+      property?.status &&
+      ['canceled', 'unavailable', 'occupated'].includes(String(property.status))
+    ) {
+      return true;
+    }
+    if (property?.expiresAt) {
+      const expMs = Date.parse(property.expiresAt);
+      if (!Number.isNaN(expMs) && expMs <= Date.now()) return true;
+    } else if (property?.created_at) {
+      const createdMs = Date.parse(property.created_at);
+      if (!Number.isNaN(createdMs)) {
+        const daysLimit =
+          property?.type === 'sale' ? FRESHNESS_POLICY.saleDays : FRESHNESS_POLICY.rentDays;
+        if (Date.now() - createdMs >= daysLimit * 24 * 60 * 60 * 1000) return true;
+      }
+    }
+    return false;
+  })();
+
+  const handleBrowseSimilarActive = () => {
+    const params = new URLSearchParams();
+    if (property?.type === 'sale' || property?.type === 'rent') {
+      params.set('type', property.type);
+    }
+    if (property?.city?.fokontany) {
+      params.set('q', property.city.fokontany);
+    }
+    if (isModal) {
+      usePropertyDetailModalStore.getState().closePropertyDetail();
+    }
+    router.push(`/search${params.toString() ? `?${params.toString()}` : ''}`);
+  };
 
   const toiletCount = (property?.toilet !== undefined && property?.toilet !== null)
     ? Number(property.toilet)
@@ -668,6 +706,37 @@ function PropertyDetailsContent({
 
   const renderIdentityAndStats = (isMobile: boolean) => (
     <div className={isMobile ? "lg:hidden" : "hidden lg:block"}>
+      {isExpiredListing && (
+        <div className="mb-4 rounded-2xl border border-amber-500/35 bg-amber-500/10 dark:bg-amber-500/15 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Clock className="w-4.5 h-4.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200 leading-snug">
+                Annonce expirée — Ce bien n&apos;est probablement plus disponible
+              </p>
+              <p className="text-[11px] sm:text-xs text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+                Les offres de plus de{' '}
+                {property?.type === 'sale'
+                  ? `${FRESHNESS_POLICY.saleDays} jours (vente)`
+                  : `${FRESHNESS_POLICY.rentDays} jours (location)`}{' '}
+                ne sont plus affichées sur la carte pour vous garantir des annonces fraîches.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleBrowseSimilarActive}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-semibold tracking-wide shrink-0 hover:scale-103 active:scale-95 transition-transform cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5 text-brand-green" />
+            <span>
+              Biens récents
+              {property?.city?.fokontany ? ` à ${property.city.fokontany}` : ''}
+            </span>
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2.5 mb-4">
         <span className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider shadow-sm ${
           property.type === 'rent'

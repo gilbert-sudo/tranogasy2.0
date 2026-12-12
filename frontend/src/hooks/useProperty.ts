@@ -57,6 +57,7 @@ export function useProperty(propertyId?: string, initialData?: any) {
     const current = storeProperty || property || initialData || getProperty(propertyId);
     const hasFullData =
       Boolean(current) &&
+      !current._slim &&
       Boolean(current.features) &&
       typeof current.features === 'object' &&
       Object.keys(current.features).length > 0 &&

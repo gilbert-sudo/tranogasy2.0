@@ -164,14 +164,23 @@ export class FbCityMatcherService implements OnModuleInit {
   private geoIndexedCities: IndexedCity[] = [];
   private spatialGrid = new Map<string, IndexedCity[]>();
   private loadedAt = 0;
+  private loadPromise: Promise<void> | null = null;
 
   constructor(
     @InjectModel(City.name) private cityModel: Model<CityDocument>,
     @Optional() private readonly fbPlacesService?: FbPlacesService,
   ) {}
 
-  async onModuleInit(): Promise<void> {
-    await this.ensureCacheLoaded();
+  onModuleInit(): void {
+    // Warm in background so downloading 17k Fokontany from remote MongoDB never blocks HTTP port bind
+    const timer = setTimeout(() => {
+      void this.ensureCacheLoaded().catch((err) => {
+        this.logger.warn(
+          `Background Fokontany cache warm failed: ${err?.message || err}`,
+        );
+      });
+    }, 100);
+    timer.unref?.();
   }
 
   private gridKey(cellLat: number, cellLng: number): string {
@@ -182,6 +191,17 @@ export class FbCityMatcherService implements OnModuleInit {
     if (this.indexedCities.length > 0 && Date.now() - this.loadedAt < 30 * 60 * 1000) {
       return;
     }
+    if (this.loadPromise) {
+      return this.loadPromise;
+    }
+
+    this.loadPromise = this.performCacheLoad().finally(() => {
+      this.loadPromise = null;
+    });
+    return this.loadPromise;
+  }
+
+  private async performCacheLoad(): Promise<void> {
 
     const cities = await this.cityModel
       .find({}, { _id: 1, fokontany: 1, commune: 1, district: 1, region: 1, coords: 1 })

@@ -3,6 +3,15 @@ import { propertyService } from '@/services/property.service';
 import { cityService, removeDiacritics } from '@/services/city.service';
 import { usePropertyStore } from '@/store/propertyStore';
 import { useSearchStore, DEFAULT_ANTANANARIVO_CENTER } from '@/store/searchStore';
+import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
+import {
+  MapIndexPayload,
+  applyMapIndexDelta,
+  getMemoryMapSnapshot,
+  hydrateCompactCatalog,
+  readPersistedMapSnapshot,
+  writePersistedMapSnapshot,
+} from '@/lib/mapCatalogCache';
 import {
   computePropertyCategoryFlags,
   mapCategoryQueryParam,
@@ -305,11 +314,12 @@ export function calculatePropertyRelevanceScore(property: any): number {
   return Math.min(100, score);
 }
 
-export function usePropertySearch(initialProperties?: any[]) {
-  const [isLoading, setIsLoading] = useState(false);
-  const [isLocatingUser, setIsLocatingUser] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+const STALE_REVALIDATE_MS = 45_000;
 
+export function usePropertySearch(
+  initialSnapshot?: MapIndexPayload | null,
+  marketSlug: string = DEFAULT_MARKET_SLUG,
+) {
   const addPropertiesToGlobalStore = usePropertyStore((s) => s.addProperties);
 
   const filters = useSearchStore((s) => s.filters);
@@ -324,6 +334,7 @@ export function usePropertySearch(initialProperties?: any[]) {
   const mapTypeId = useSearchStore((s) => s.mapTypeId);
   const userLocation = useSearchStore((s) => s.userLocation);
   const catalogProperties = useSearchStore((s) => s.catalogProperties);
+  const catalogSyncedAt = useSearchStore((s) => s.catalogSyncedAt);
   const isInitialized = useSearchStore((s) => s.isInitialized);
 
   const setFilter = useSearchStore((s) => s.setFilter);
@@ -345,60 +356,219 @@ export function usePropertySearch(initialProperties?: any[]) {
   const setMapTypeId = useSearchStore((s) => s.setMapTypeId);
   const setUserLocation = useSearchStore((s) => s.setUserLocation);
   const setCatalogProperties = useSearchStore((s) => s.setCatalogProperties);
+  const setCatalogMeta = useSearchStore((s) => s.setCatalogMeta);
   const setIsInitialized = useSearchStore((s) => s.setIsInitialized);
+
+  // Instant zero-wait initial catalog from SSR snapshot or synchronous memory cache (prefetched on homepage)
+  const instantInitialCatalog = useMemo(() => {
+    if (catalogProperties.length > 0) return catalogProperties;
+    if (initialSnapshot?.items && initialSnapshot.items.length > 0) {
+      return hydrateCompactCatalog(initialSnapshot.items);
+    }
+    const mem = getMemoryMapSnapshot(marketSlug);
+    if (mem?.payload?.items && mem.payload.items.length > 0) {
+      return hydrateCompactCatalog(mem.payload.items);
+    }
+    return [];
+  }, [catalogProperties, initialSnapshot, marketSlug]);
+
+  const [isLoading, setIsLoading] = useState(
+    () => instantInitialCatalog.length === 0 && !isInitialized,
+  );
+  const [isLocatingUser, setIsLocatingUser] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const isFetchingRef = useRef(false);
 
-  // Fetch catalog of properties for instant map and filter reactivity
-  const loadSearchCatalog = useCallback(async () => {
-    if (isFetchingRef.current) return;
-    isFetchingRef.current = true;
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const response = await propertyService.searchProperties({
-        page: 1,
-        limit: 300,
+  const commitSnapshotToStore = useCallback(
+    (payload: MapIndexPayload, persist = true) => {
+      const hydrated = hydrateCompactCatalog(payload.items || []);
+      setCatalogProperties(hydrated);
+      setCatalogMeta({
+        version: payload.version || Date.now(),
+        etag: payload.etag || null,
+        syncedAt: Date.now(),
       });
-      const fetched = response?.properties || (Array.isArray(response) ? response : []);
-      if (fetched.length > 0) {
-        setCatalogProperties(fetched);
-        addPropertiesToGlobalStore(fetched);
+      if (hydrated.length > 0) {
+        addPropertiesToGlobalStore(hydrated);
       }
       setIsInitialized(true);
-    } catch (err: any) {
-      setError(err.message || 'Erreur lors du chargement des propriétés.');
-    } finally {
-      setIsLoading(false);
-      isFetchingRef.current = false;
-    }
-  }, [setCatalogProperties, addPropertiesToGlobalStore, setIsInitialized]);
+      if (persist) {
+        writePersistedMapSnapshot(payload).catch(() => {});
+      }
+    },
+    [setCatalogProperties, setCatalogMeta, addPropertiesToGlobalStore, setIsInitialized],
+  );
 
-  // Seed initial properties or load catalog on mount
+  // 3-Tier Instant Map Sync:
+  // 1) Render immediately from SSR / memory / IndexedDB cache (0ms wait)
+  // 2) Silently delta-sync or ETag-revalidate in background
+  // 3) Graceful fallback to /properties/search only if /map-index is unavailable
+  const syncMapCatalog = useCallback(
+    async (opts?: { forceNetwork?: boolean }) => {
+      if (isFetchingRef.current) return;
+      isFetchingRef.current = true;
+      setError(null);
+
+      try {
+        // Step A: Hydrate immediately from IndexedDB/localStorage if store is currently empty
+        let localRecord = await readPersistedMapSnapshot(marketSlug);
+        const currentStoreCount = useSearchStore.getState().catalogProperties.length;
+
+        if (currentStoreCount === 0) {
+          if (initialSnapshot?.items && initialSnapshot.items.length > 0) {
+            const shouldPreferSsr =
+              !localRecord ||
+              (initialSnapshot.generatedAt || 0) >= (localRecord.payload.generatedAt || 0);
+            if (shouldPreferSsr) {
+              commitSnapshotToStore(initialSnapshot, true);
+              localRecord = {
+                market: marketSlug,
+                savedAt: Date.now(),
+                payload: initialSnapshot,
+              };
+            } else if (localRecord?.payload?.items?.length) {
+              commitSnapshotToStore(localRecord.payload, false);
+            }
+          } else if (localRecord?.payload?.items && localRecord.payload.items.length > 0) {
+            commitSnapshotToStore(localRecord.payload, false);
+          }
+        }
+
+        const hasDataNow = useSearchStore.getState().catalogProperties.length > 0;
+        if (!hasDataNow) {
+          setIsLoading(true);
+        }
+
+        // Skip background network hit if already freshly synced within 45s
+        const lastSync = useSearchStore.getState().catalogSyncedAt;
+        const localAgeMs = localRecord ? Date.now() - localRecord.savedAt : Infinity;
+        if (
+          !opts?.forceNetwork &&
+          hasDataNow &&
+          ((lastSync > 0 && Date.now() - lastSync < STALE_REVALIDATE_MS) ||
+            localAgeMs < STALE_REVALIDATE_MS)
+        ) {
+          setIsLoading(false);
+          return;
+        }
+
+        // Step B: Fast incremental delta sync when we already have a baseline snapshot version
+        if (localRecord?.payload?.version) {
+          try {
+            const delta = await propertyService.getMapIndexDelta(
+              marketSlug,
+              localRecord.payload.version,
+            );
+            const hasChanges =
+              delta.mode === 'full' ||
+              (delta.added && delta.added.length > 0) ||
+              (delta.updated && delta.updated.length > 0) ||
+              (delta.removedIds && delta.removedIds.length > 0) ||
+              delta.etag !== localRecord.payload.etag;
+
+            if (hasChanges) {
+              const merged = applyMapIndexDelta(localRecord.payload, delta);
+              commitSnapshotToStore(merged, true);
+            } else {
+              setCatalogMeta({
+                version: delta.version,
+                etag: delta.etag,
+                syncedAt: Date.now(),
+              });
+              writePersistedMapSnapshot(localRecord.payload).catch(() => {});
+            }
+            return;
+          } catch {
+            // Fall through to ETag-based snapshot request
+          }
+        }
+
+        // Step C: Pre-compressed RAM snapshot fetch with conditional ?etag= check (zero CORS preflight)
+        try {
+          const res = await propertyService.getMapIndex(
+            marketSlug,
+            localRecord?.payload?.etag,
+          );
+          if (res.notModified && localRecord?.payload) {
+            setCatalogMeta({
+              version: localRecord.payload.version,
+              etag: localRecord.payload.etag,
+              syncedAt: Date.now(),
+            });
+            writePersistedMapSnapshot(localRecord.payload).catch(() => {});
+            return;
+          }
+          if (!res.notModified && res.data?.items) {
+            commitSnapshotToStore(res.data, true);
+            return;
+          }
+        } catch {
+          // Step D: Legacy fallback if backend hasn't deployed /map-index yet
+          if (!hasDataNow) {
+            const response = await propertyService.searchProperties({
+              page: 1,
+              limit: 300,
+            });
+            const fetched =
+              response?.properties || (Array.isArray(response) ? response : []);
+            if (fetched.length > 0) {
+              setCatalogProperties(fetched);
+              addPropertiesToGlobalStore(fetched);
+            }
+            setIsInitialized(true);
+          }
+        }
+      } catch (err: any) {
+        if (useSearchStore.getState().catalogProperties.length === 0) {
+          setError(err.message || 'Erreur lors du chargement des propriétés.');
+        }
+      } finally {
+        setIsLoading(false);
+        isFetchingRef.current = false;
+      }
+    },
+    [
+      marketSlug,
+      initialSnapshot,
+      commitSnapshotToStore,
+      setCatalogMeta,
+      setCatalogProperties,
+      addPropertiesToGlobalStore,
+      setIsInitialized,
+    ],
+  );
+
+  // Hydrate immediately and silently revalidate on mount
   useEffect(() => {
-    if (initialProperties && initialProperties.length > 0 && catalogProperties.length === 0) {
-      setCatalogProperties(initialProperties);
-      addPropertiesToGlobalStore(initialProperties);
-      setIsInitialized(true);
-      // If SSR only gave a small slice, fetch full map catalog in background
-      if (initialProperties.length < 50) {
-        loadSearchCatalog();
+    if (
+      initialSnapshot?.items &&
+      initialSnapshot.items.length > 0 &&
+      catalogProperties.length === 0
+    ) {
+      commitSnapshotToStore(initialSnapshot, true);
+      setIsLoading(false);
+      // If ISR HTML is older than 60s, silently delta-sync in background
+      if (Date.now() - (initialSnapshot.generatedAt || 0) > 60_000) {
+        syncMapCatalog({ forceNetwork: true });
       }
       return;
     }
 
-    if (!isInitialized && catalogProperties.length === 0) {
-      loadSearchCatalog();
+    if (
+      !isInitialized ||
+      catalogProperties.length === 0 ||
+      (catalogSyncedAt > 0 && Date.now() - catalogSyncedAt >= STALE_REVALIDATE_MS)
+    ) {
+      syncMapCatalog();
     }
   }, [
-    initialProperties,
+    initialSnapshot,
     catalogProperties.length,
+    catalogSyncedAt,
     isInitialized,
-    setCatalogProperties,
-    addPropertiesToGlobalStore,
-    setIsInitialized,
-    loadSearchCatalog,
+    commitSnapshotToStore,
+    syncMapCatalog,
   ]);
 
   // Request user GPS position and optionally set as active search zone
@@ -441,17 +611,37 @@ export function usePropertySearch(initialProperties?: any[]) {
     [setUserLocation, setMapCenter, setMapZoom, setLocationZone]
   );
 
-  // Pre-index catalog properties once so filtering, sorting & non-overlapping map coordinates never recompute on every keystroke
+  // Pre-index catalog properties once so filtering, sorting & non-overlapping map coordinates never recompute on every keystroke.
+  // When backend pre-computed dispersed coordinates (`_hasPreDispersedCoords`), skip client-side spatial-grid dispersion completely!
+  const activeSourceCatalog =
+    catalogProperties.length > 0 ? catalogProperties : instantInitialCatalog;
+
   const indexedCatalog = useMemo(() => {
-    const validCatalog = catalogProperties.filter(Boolean);
-    const { baseById, mapById } = buildDispersedMapCoordsLookup(validCatalog);
+    const nowMs = Date.now();
+    const validCatalog = activeSourceCatalog.filter(
+      (p) => Boolean(p) && !(typeof p._expiresAtMs === 'number' && p._expiresAtMs > 0 && p._expiresAtMs <= nowMs),
+    );
+    const allPreDispersed =
+      validCatalog.length > 0 &&
+      validCatalog.every((p) => Boolean(p._hasPreDispersedCoords && p._baseCoords && p._mapCoords));
+
+    const dispersion = allPreDispersed ? null : buildDispersedMapCoordsLookup(validCatalog);
 
     return validCatalog.map((prop, idx) => {
       const id = String(prop._id || `idx-${idx}`);
-      const baseCoords = baseById.get(id) || getPropertyBaseCoords(prop);
-      const mapCoords = mapById.get(id) || baseCoords;
+      const baseCoords = allPreDispersed
+        ? prop._baseCoords
+        : dispersion!.baseById.get(id) || getPropertyBaseCoords(prop);
+      const mapCoords = allPreDispersed
+        ? prop._mapCoords
+        : dispersion!.mapById.get(id) || baseCoords;
       const score = prop._score ?? calculatePropertyRelevanceScore(prop);
-      const createdAtMs = prop.created_at ? Date.parse(prop.created_at) || 0 : 0;
+      const createdAtMs =
+        typeof prop._createdAtMs === 'number'
+          ? prop._createdAtMs
+          : prop.created_at
+            ? Date.parse(prop.created_at) || 0
+            : 0;
 
       const houseTypeNorm = removeDiacritics((prop.houseType || '').toLowerCase());
       const titleNorm = removeDiacritics((prop.title || '').toLowerCase());
@@ -485,8 +675,11 @@ export function usePropertySearch(initialProperties?: any[]) {
       const totalRoomsNum = roomsNum + (Number(prop.livingRoom) || 0);
       const bathroomsNum = Number(prop.bathrooms) || 0;
       const areaNum = Number(prop.area) || 0;
-      const effectivePrice =
+      const explicitPrice =
         prop.type === 'sale' ? Number(prop.price) || 0 : Number(prop.rent) || 0;
+      const estimatedPrice =
+        prop.type === 'sale' ? Number(prop.estimatedPrice) || 0 : Number(prop.estimatedRent) || 0;
+      const effectivePrice = explicitPrice > 0 ? explicitPrice : estimatedPrice;
 
       return {
         ...prop,
@@ -505,7 +698,7 @@ export function usePropertySearch(initialProperties?: any[]) {
         _distanceMeters: null as number | null,
       };
     });
-  }, [catalogProperties]);
+  }, [activeSourceCatalog]);
 
   // Price statistics and 24-bucket histogram for the active offer type
   const priceStats = useMemo(() => {
@@ -803,7 +996,8 @@ export function usePropertySearch(initialProperties?: any[]) {
     setMapZoom,
     setMapTypeId,
     locateUserAndCenter,
-    loadSearchCatalog,
+    loadSearchCatalog: syncMapCatalog,
+    syncMapCatalog,
   };
 }
 
