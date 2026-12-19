@@ -1657,6 +1657,18 @@ describe('FbIngestionService background job tracking & recovery', () => {
     expect(ids).not.toContain('g2');
     expect(ids).not.toContain('g4');
     expect(ids).not.toContain('g9');
+
+    // When only 1 group is strictly due, still top up to minGroupsPerCycle (3) so no 30m cycle is nearly empty
+    const mostlyFresh = [
+      { groupId: 'g1', scrapeLimitPer30Min: 5, uniqueAccepted: 200, duplicateSkipped: 100, lastRunAt: minsAgo(70) }, // only due one
+      { groupId: 'g2', scrapeLimitPer30Min: 5, uniqueAccepted: 180, duplicateSkipped: 110, lastRunAt: minsAgo(45) },
+      { groupId: 'g3', scrapeLimitPer30Min: 5, uniqueAccepted: 170, duplicateSkipped: 100, lastRunAt: minsAgo(40) },
+      { groupId: 'g4', scrapeLimitPer30Min: 4, uniqueAccepted: 100, duplicateSkipped: 80, lastRunAt: minsAgo(20) },
+      { groupId: 'g5', scrapeLimitPer30Min: 4, uniqueAccepted: 90, duplicateSkipped: 70, lastRunAt: minsAgo(15) },
+    ];
+    const toppedUp = service.selectTargetsForScheduledCycle(mostlyFresh, { pollIntervalMinutes: 30 }, now);
+    expect(toppedUp).toHaveLength(3);
+    expect(toppedUp[0].groupId).toBe('g1');
   });
 
   it('adapts num_of_posts downward for quiet groups and avoids linear pollInterval explosion', () => {

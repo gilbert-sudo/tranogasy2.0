@@ -2066,16 +2066,18 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       return b.uniqueAccepted - a.uniqueAccepted;
     };
 
+    const minGroupsPerCycle = Math.min(allTargets.length, Math.max(3, Math.floor(maxGroupsPerCycle * 0.6)));
     const due = scored.filter((s) => s.isDue).sort(compareByPriority);
-    if (due.length > 0) {
+    if (due.length >= minGroupsPerCycle) {
       return due.slice(0, maxGroupsPerCycle).map((s) => s.target);
     }
 
-    // Fallback: always pick the least-recently-run groups so the 30-min loop stays fresh
-    return [...scored]
-      .sort((a, b) => a.lastRunMs - b.lastRunMs || b.uniqueAccepted - a.uniqueAccepted)
-      .slice(0, Math.min(3, maxGroupsPerCycle))
-      .map((s) => s.target);
+    // Top up with the next most-overdue groups so no 30-min cycle runs with only 1-2 groups
+    const dueIds = new Set(due.map((s) => s.target.groupId));
+    const remaining = scored
+      .filter((s) => !dueIds.has(s.target.groupId))
+      .sort(compareByPriority);
+    return [...due, ...remaining].slice(0, minGroupsPerCycle).map((s) => s.target);
   }
 
   /**
