@@ -1632,45 +1632,6 @@ describe('FbIngestionService background job tracking & recovery', () => {
     expect(service.computeBrightDataStartDate(daytimeUtc)).toBe('12-19-2026');
   });
 
-  it('rotates scheduled 30-min cycles across due groups and prioritizes overdue high-yield groups', () => {
-    const { service } = createHarness({ pollIntervalMinutes: 30 });
-    const now = Date.UTC(2026, 11, 19, 9, 0, 0);
-    const minsAgo = (m: number) => new Date(now - m * 60_000);
-
-    const groups = [
-      { groupId: 'g1', scrapeLimitPer30Min: 5, uniqueAccepted: 200, duplicateSkipped: 100, lastRunAt: minsAgo(65) }, // due (60m)
-      { groupId: 'g2', scrapeLimitPer30Min: 5, uniqueAccepted: 180, duplicateSkipped: 110, lastRunAt: minsAgo(30) }, // not due yet (60m)
-      { groupId: 'g3', scrapeLimitPer30Min: 4, uniqueAccepted: 100, duplicateSkipped: 90, lastRunAt: minsAgo(95) },  // due (90m)
-      { groupId: 'g4', scrapeLimitPer30Min: 4, uniqueAccepted: 60, duplicateSkipped: 250, lastRunAt: minsAgo(90) },  // redundant -> 120m cooldown, not due
-      { groupId: 'g5', scrapeLimitPer30Min: 3, uniqueAccepted: 40, duplicateSkipped: 30, lastRunAt: null },          // never run -> due first
-      { groupId: 'g6', scrapeLimitPer30Min: 5, uniqueAccepted: 190, duplicateSkipped: 100, lastRunAt: minsAgo(70) }, // due (60m)
-      { groupId: 'g7', scrapeLimitPer30Min: 5, uniqueAccepted: 170, duplicateSkipped: 100, lastRunAt: minsAgo(62) }, // due (60m)
-      { groupId: 'g8', scrapeLimitPer30Min: 3, uniqueAccepted: 50, duplicateSkipped: 40, lastRunAt: minsAgo(130) },  // due (120m)
-      { groupId: 'g9', scrapeLimitPer30Min: 4, uniqueAccepted: 90, duplicateSkipped: 80, lastRunAt: minsAgo(40) },   // not due (90m)
-    ];
-
-    const selected = service.selectTargetsForScheduledCycle(groups, { pollIntervalMinutes: 30 }, now);
-    // For 9 groups: ceil(9 / 2.5) = 4 groups per 30-min cycle
-    expect(selected).toHaveLength(4);
-    expect(selected[0].groupId).toBe('g5'); // never run goes first
-    const ids = selected.map((g) => g.groupId);
-    expect(ids).not.toContain('g2');
-    expect(ids).not.toContain('g4');
-    expect(ids).not.toContain('g9');
-
-    // When only 1 group is strictly due, still top up to minGroupsPerCycle (3) so no 30m cycle is nearly empty
-    const mostlyFresh = [
-      { groupId: 'g1', scrapeLimitPer30Min: 5, uniqueAccepted: 200, duplicateSkipped: 100, lastRunAt: minsAgo(70) }, // only due one
-      { groupId: 'g2', scrapeLimitPer30Min: 5, uniqueAccepted: 180, duplicateSkipped: 110, lastRunAt: minsAgo(45) },
-      { groupId: 'g3', scrapeLimitPer30Min: 5, uniqueAccepted: 170, duplicateSkipped: 100, lastRunAt: minsAgo(40) },
-      { groupId: 'g4', scrapeLimitPer30Min: 4, uniqueAccepted: 100, duplicateSkipped: 80, lastRunAt: minsAgo(20) },
-      { groupId: 'g5', scrapeLimitPer30Min: 4, uniqueAccepted: 90, duplicateSkipped: 70, lastRunAt: minsAgo(15) },
-    ];
-    const toppedUp = service.selectTargetsForScheduledCycle(mostlyFresh, { pollIntervalMinutes: 30 }, now);
-    expect(toppedUp).toHaveLength(3);
-    expect(toppedUp[0].groupId).toBe('g1');
-  });
-
   it('adapts num_of_posts downward for quiet groups and avoids linear pollInterval explosion', () => {
     const { service } = createHarness();
     const cfg = { pollIntervalMinutes: 120 }; // previously multiplied limit by 4x!

@@ -1994,93 +1994,6 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Determines each group's target cooldown between scheduled scrapes based on
-   * its live yield and redundancy telemetry, so every 30-min cycle rotates
-   * across groups instead of re-fetching identical top posts on all groups.
-   */
-  private getGroupCooldownMinutes(target: any, baseIntervalMinutes: number): number {
-    const uniqueAccepted = Number(target.uniqueAccepted || 0);
-    const duplicateSkipped = Number(target.duplicateSkipped || 0);
-    const limit = Number(target.scrapeLimitPer30Min || 0);
-    const measuredPer30 = Number(target.measuredPostsPer30Min || 0);
-
-    // High-redundancy groups (>67% duplicates vs unique) get a longer cooldown
-    if (uniqueAccepted >= 10 && duplicateSkipped > uniqueAccepted * 2) {
-      return Math.max(baseIntervalMinutes * 4, 120);
-    }
-    // Top-tier high-yield or high-velocity groups: check every 60 min (staggered across 30-min ticks)
-    if (limit >= 5 || measuredPer30 >= 8 || uniqueAccepted >= 140) {
-      return Math.max(baseIntervalMinutes * 2, 60);
-    }
-    // Mid-tier / niche groups: check every 90 min
-    if (limit >= 4 || uniqueAccepted >= 70) {
-      return Math.max(baseIntervalMinutes * 3, 90);
-    }
-    // Lower-volume groups: check every 120 min
-    return Math.max(baseIntervalMinutes * 4, 120);
-  }
-
-  /**
-   * Selects a balanced subset of active groups for each scheduled 30-min tick
-   * (round-robin by overdue ratio) so new listings land every 30 min while
-   * cutting redundant Bright Data fetches by ~60%.
-   */
-  selectTargetsForScheduledCycle(
-    allTargets: any[],
-    config: Partial<FbIngestionConfigDocument>,
-    nowMs = Date.now(),
-  ): any[] {
-    if (allTargets.length <= 3) return allTargets;
-
-    const baseInterval = Math.max(5, Number(config.pollIntervalMinutes || 30));
-    const maxGroupsPerCycle = Math.min(
-      MAX_GROUPS_PER_SNAPSHOT,
-      Math.max(3, Math.ceil(allTargets.length / 2.5)),
-    );
-
-    const scored = allTargets.map((target) => {
-      const cooldownMin = this.getGroupCooldownMinutes(target, baseInterval);
-      const lastRunMs = target.lastRunAt ? new Date(target.lastRunAt).getTime() : 0;
-      const elapsedMin =
-        lastRunMs > 0 && Number.isFinite(lastRunMs)
-          ? Math.max(0, (nowMs - lastRunMs) / 60_000)
-          : Infinity;
-      const isDue = !lastRunMs || elapsedMin >= cooldownMin - 2;
-      const overdueRatio = Number.isFinite(elapsedMin) ? elapsedMin / cooldownMin : Infinity;
-      return {
-        target,
-        isDue,
-        overdueRatio,
-        lastRunMs,
-        uniqueAccepted: Number(target.uniqueAccepted || 0),
-      };
-    });
-
-    const compareByPriority = (a: (typeof scored)[number], b: (typeof scored)[number]) => {
-      if (a.overdueRatio !== b.overdueRatio) {
-        return b.overdueRatio - a.overdueRatio;
-      }
-      if (a.lastRunMs !== b.lastRunMs) {
-        return a.lastRunMs - b.lastRunMs;
-      }
-      return b.uniqueAccepted - a.uniqueAccepted;
-    };
-
-    const minGroupsPerCycle = Math.min(allTargets.length, Math.max(3, Math.floor(maxGroupsPerCycle * 0.6)));
-    const due = scored.filter((s) => s.isDue).sort(compareByPriority);
-    if (due.length >= minGroupsPerCycle) {
-      return due.slice(0, maxGroupsPerCycle).map((s) => s.target);
-    }
-
-    // Top up with the next most-overdue groups so no 30-min cycle runs with only 1-2 groups
-    const dueIds = new Set(due.map((s) => s.target.groupId));
-    const remaining = scored
-      .filter((s) => !dueIds.has(s.target.groupId))
-      .sort(compareByPriority);
-    return [...due, ...remaining].slice(0, minGroupsPerCycle).map((s) => s.target);
-  }
-
-  /**
    * Computes an adaptive `num_of_posts` per group based on recent telemetry.
    * Removes the old linear `pollIntervalMinutes / 30` multiplier trap and scales
    * down automatically when a group had 0-1 new posts on its previous run,
@@ -2348,23 +2261,15 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     trigger: FbRunTrigger = 'manual',
   ): Promise<RunSummary> {
     const { config, targets } = await this.prepareActiveTargets(groupIds);
-    const selectedTargets =
-      trigger === 'scheduled' && (!groupIds || groupIds.length === 0)
-        ? this.selectTargetsForScheduledCycle(targets, config)
-        : targets;
-    const targetSummary =
-      selectedTargets.length < targets.length
-        ? `${selectedTargets.length}/${targets.length} groupe(s) (rotation intelligente)`
-        : `${selectedTargets.length} groupe(s)`;
     await this.markRunStarted(
       'running',
       'triggering_brightdata',
-      `Déclenchement Bright Data sur ${targetSummary}...`,
+      `Déclenchement Bright Data sur ${targets.length} groupe(s)...`,
       undefined,
       scheduledIntervalMs,
       trigger,
     );
-    return this.executeRunActiveGroups(config, selectedTargets, trigger);
+    return this.executeRunActiveGroups(config, targets, trigger);
   }
 
   async runActiveGroups(groupIds?: string[]): Promise<RunSummary> {
