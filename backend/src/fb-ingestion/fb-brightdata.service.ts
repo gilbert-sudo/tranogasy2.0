@@ -5,6 +5,7 @@ import { BrightDataPostRecord } from './fb-dedup.util';
 export interface BrightDataTriggerTarget {
   url: string;
   num_of_posts: number;
+  start_date?: string;
   posts_to_not_include?: string[];
 }
 
@@ -151,6 +152,7 @@ export class FbBrightDataService {
     const payload = targets.map((t) => ({
       url: t.url,
       num_of_posts: Math.max(1, Math.min(200, Math.round(t.num_of_posts))),
+      ...(t.start_date ? { start_date: t.start_date } : {}),
       ...(t.posts_to_not_include && t.posts_to_not_include.length > 0
         ? { posts_to_not_include: t.posts_to_not_include.slice(-50) }
         : {}),

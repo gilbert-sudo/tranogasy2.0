@@ -1978,14 +1978,156 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     return this.getConfigWithDiagnostics();
   }
 
+  /**
+   * Computes a Bright Data `start_date` (`MM-DD-YYYY`, Tana UTC+3) to prevent
+   * Bright Data from scrolling back into old posts during quiet periods.
+   * Before 08:00 Tana time we use yesterday's date so late-evening posts are not missed.
+   */
+  computeBrightDataStartDate(nowMs = Date.now()): string {
+    const tanaDate = new Date(nowMs + 3 * 3_600_000);
+    const tanaHour = tanaDate.getUTCHours();
+    const targetDate = tanaHour < 8 ? new Date(tanaDate.getTime() - 86_400_000) : tanaDate;
+    const mm = String(targetDate.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(targetDate.getUTCDate()).padStart(2, '0');
+    const yyyy = targetDate.getUTCFullYear();
+    return `${mm}-${dd}-${yyyy}`;
+  }
+
+  /**
+   * Determines each group's target cooldown between scheduled scrapes based on
+   * its live yield and redundancy telemetry, so every 30-min cycle rotates
+   * across groups instead of re-fetching identical top posts on all groups.
+   */
+  private getGroupCooldownMinutes(target: any, baseIntervalMinutes: number): number {
+    const uniqueAccepted = Number(target.uniqueAccepted || 0);
+    const duplicateSkipped = Number(target.duplicateSkipped || 0);
+    const limit = Number(target.scrapeLimitPer30Min || 0);
+    const measuredPer30 = Number(target.measuredPostsPer30Min || 0);
+
+    // High-redundancy groups (>67% duplicates vs unique) get a longer cooldown
+    if (uniqueAccepted >= 10 && duplicateSkipped > uniqueAccepted * 2) {
+      return Math.max(baseIntervalMinutes * 4, 120);
+    }
+    // Top-tier high-yield or high-velocity groups: check every 60 min (staggered across 30-min ticks)
+    if (limit >= 5 || measuredPer30 >= 8 || uniqueAccepted >= 140) {
+      return Math.max(baseIntervalMinutes * 2, 60);
+    }
+    // Mid-tier / niche groups: check every 90 min
+    if (limit >= 4 || uniqueAccepted >= 70) {
+      return Math.max(baseIntervalMinutes * 3, 90);
+    }
+    // Lower-volume groups: check every 120 min
+    return Math.max(baseIntervalMinutes * 4, 120);
+  }
+
+  /**
+   * Selects a balanced subset of active groups for each scheduled 30-min tick
+   * (round-robin by overdue ratio) so new listings land every 30 min while
+   * cutting redundant Bright Data fetches by ~60%.
+   */
+  selectTargetsForScheduledCycle(
+    allTargets: any[],
+    config: Partial<FbIngestionConfigDocument>,
+    nowMs = Date.now(),
+  ): any[] {
+    if (allTargets.length <= 3) return allTargets;
+
+    const baseInterval = Math.max(5, Number(config.pollIntervalMinutes || 30));
+    const maxGroupsPerCycle = Math.min(
+      MAX_GROUPS_PER_SNAPSHOT,
+      Math.max(3, Math.ceil(allTargets.length / 2.5)),
+    );
+
+    const scored = allTargets.map((target) => {
+      const cooldownMin = this.getGroupCooldownMinutes(target, baseInterval);
+      const lastRunMs = target.lastRunAt ? new Date(target.lastRunAt).getTime() : 0;
+      const elapsedMin =
+        lastRunMs > 0 && Number.isFinite(lastRunMs)
+          ? Math.max(0, (nowMs - lastRunMs) / 60_000)
+          : Infinity;
+      const isDue = !lastRunMs || elapsedMin >= cooldownMin - 2;
+      const overdueRatio = Number.isFinite(elapsedMin) ? elapsedMin / cooldownMin : Infinity;
+      return {
+        target,
+        isDue,
+        overdueRatio,
+        lastRunMs,
+        uniqueAccepted: Number(target.uniqueAccepted || 0),
+      };
+    });
+
+    const compareByPriority = (a: (typeof scored)[number], b: (typeof scored)[number]) => {
+      if (a.overdueRatio !== b.overdueRatio) {
+        return b.overdueRatio - a.overdueRatio;
+      }
+      if (a.lastRunMs !== b.lastRunMs) {
+        return a.lastRunMs - b.lastRunMs;
+      }
+      return b.uniqueAccepted - a.uniqueAccepted;
+    };
+
+    const due = scored.filter((s) => s.isDue).sort(compareByPriority);
+    if (due.length > 0) {
+      return due.slice(0, maxGroupsPerCycle).map((s) => s.target);
+    }
+
+    // Fallback: always pick the least-recently-run groups so the 30-min loop stays fresh
+    return [...scored]
+      .sort((a, b) => a.lastRunMs - b.lastRunMs || b.uniqueAccepted - a.uniqueAccepted)
+      .slice(0, Math.min(3, maxGroupsPerCycle))
+      .map((s) => s.target);
+  }
+
+  /**
+   * Computes an adaptive `num_of_posts` per group based on recent telemetry.
+   * Removes the old linear `pollIntervalMinutes / 30` multiplier trap and scales
+   * down automatically when a group had 0-1 new posts on its previous run,
+   * while immediately restoring full capacity on busy bursts.
+   */
+  computeAdaptiveNumOfPosts(
+    target: any,
+    config: Partial<FbIngestionConfigDocument>,
+    trigger: FbRunTrigger = 'scheduled',
+  ): number {
+    const baseLimit = Math.max(1, Math.min(200, Math.round(target.scrapeLimitPer30Min || 10)));
+    const gentleIntervalScale =
+      trigger === 'manual'
+        ? Math.min(1.25, Math.max(0.5, Number(config.pollIntervalMinutes || 30) / 30))
+        : 1;
+    const effectiveCap = Math.max(1, Math.min(200, Math.round(baseLimit * gentleIntervalScale)));
+
+    if (
+      trigger === 'scheduled' &&
+      target.lastRunAt &&
+      typeof target.lastRunFetchedCount === 'number' &&
+      target.lastRunFetchedCount > 0
+    ) {
+      // Window was saturated (all fetched posts were new): keep full cap so we don't miss bursts
+      if (target.lastRunCapturedAll === false) {
+        return effectiveCap;
+      }
+      const lastNew = Math.max(0, Number(target.lastRunNewCount || 0));
+      if (lastNew === 0) {
+        return Math.min(effectiveCap, Math.min(2, baseLimit));
+      }
+      if (lastNew === 1) {
+        return Math.min(effectiveCap, Math.max(2, Math.min(3, baseLimit)));
+      }
+      // Recent volume + 1 buffer post, capped at effectiveCap
+      return Math.min(effectiveCap, Math.max(2, lastNew + 1));
+    }
+
+    return effectiveCap;
+  }
+
   private async executeRunActiveGroups(
     config: FbIngestionConfigDocument,
     targets: any[],
+    trigger: FbRunTrigger = 'manual',
   ): Promise<RunSummary> {
     const signal = this.runAbortController?.signal;
     try {
-      // Scale requested posts proportionally if admin changes pollIntervalMinutes (base = 30 min)
-      const scaleFactor = Math.max(0.25, config.pollIntervalMinutes / 30);
+      const startDate = this.computeBrightDataStartDate();
       const batches = this.chunkArray(targets, MAX_GROUPS_PER_SNAPSHOT);
       const perBatchWaitMs =
         batches.length === 1 ? SINGLE_BATCH_WAIT_TIMEOUT_MS : MULTI_BATCH_WAIT_TIMEOUT_MS;
@@ -2005,10 +2147,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
 
         const triggerPayload = batchTargets.map((t: any) => ({
           url: t.url,
-          num_of_posts: Math.max(
-            2,
-            Math.min(200, Math.round((t.scrapeLimitPer30Min || 10) * scaleFactor)),
-          ),
+          num_of_posts: this.computeAdaptiveNumOfPosts(t, config, trigger),
+          start_date: startDate,
           posts_to_not_include: Array.isArray(t.recentPostIds) ? t.recentPostIds.slice(-30) : [],
         }));
 
@@ -2188,7 +2328,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       'manual',
     );
 
-    void this.executeRunActiveGroups(config, targets).catch((err) => {
+    void this.executeRunActiveGroups(config, targets, 'manual').catch((err) => {
       this.logger.error(`Background runActiveGroups failed: ${(err as Error).message}`);
     });
 
@@ -2206,15 +2346,23 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     trigger: FbRunTrigger = 'manual',
   ): Promise<RunSummary> {
     const { config, targets } = await this.prepareActiveTargets(groupIds);
+    const selectedTargets =
+      trigger === 'scheduled' && (!groupIds || groupIds.length === 0)
+        ? this.selectTargetsForScheduledCycle(targets, config)
+        : targets;
+    const targetSummary =
+      selectedTargets.length < targets.length
+        ? `${selectedTargets.length}/${targets.length} groupe(s) (rotation intelligente)`
+        : `${selectedTargets.length} groupe(s)`;
     await this.markRunStarted(
       'running',
       'triggering_brightdata',
-      `Déclenchement Bright Data sur ${targets.length} groupe(s)...`,
+      `Déclenchement Bright Data sur ${targetSummary}...`,
       undefined,
       scheduledIntervalMs,
       trigger,
     );
-    return this.executeRunActiveGroups(config, targets);
+    return this.executeRunActiveGroups(config, selectedTargets, trigger);
   }
 
   async runActiveGroups(groupIds?: string[]): Promise<RunSummary> {
