@@ -1,24 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Ban,
-  CheckSquare,
-  Download,
-  GitCompare,
-  Layers,
-  Loader2,
-  Lock,
-  Pause,
-  Play,
-  Power,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-  X,
-  Zap,
-} from 'lucide-react';
-import AdminHeader from '@/components/AdminHeader';
+import { Loader2 } from 'lucide-react';
 import {
   clearAdminSession,
   getStoredAdminSession,
@@ -29,6 +10,7 @@ import { setUnauthorizedListener } from '@/services/api';
 import {
   type BackfillJobState,
   type BrightDataSnapshotMeta,
+  type FbAnalyticsResponse,
   type FbGroupTarget,
   type FbIngestionConfig,
   type FbOverlapMatrixRow,
@@ -39,16 +21,20 @@ import ValidationQueueTab from '@/components/admin/scraper/ValidationQueueTab';
 import GroupsManagerTab from '@/components/admin/scraper/GroupsManagerTab';
 import OverlapMatrixTab from '@/components/admin/scraper/OverlapMatrixTab';
 import PublishedOriginsTab from '@/components/admin/scraper/PublishedOriginsTab';
-import OperationProgressCard, {
-  type PipelineStep,
-} from '@/components/admin/scraper/OperationProgressCard';
+import { type PipelineStep } from '@/components/admin/scraper/OperationProgressCard';
 import FloatingOperationHud, {
   type HudToast,
 } from '@/components/admin/scraper/FloatingOperationHud';
-import AsyncToggleSwitch from '@/components/admin/scraper/AsyncToggleSwitch';
-import ScraperCycleCockpit from '@/components/admin/scraper/ScraperCycleCockpit';
-
-type AdminTab = 'queue' | 'groups' | 'matrix' | 'origins';
+import AdminLayout from '@/components/layout/AdminLayout';
+import AdminLoginPage from '@/components/layout/AdminLoginPage';
+import PageHeader from '@/components/layout/PageHeader';
+import type { AdminPage } from '@/components/layout/AdminSidebar';
+import DashboardPage from '@/pages/DashboardPage';
+import IosSubscriptionsPage from '@/pages/IosSubscriptionsPage';
+import ScraperActivityPage from '@/pages/ScraperActivityPage';
+import SettingsPage from '@/pages/SettingsPage';
+import UsersPage from '@/pages/UsersPage';
+import { adminPaymentsService } from '@/services/payments.service';
 
 function buildScraperPipelineSteps(
   phase: string | null | undefined,
@@ -91,23 +77,6 @@ function getScraperEtaFallback(phase: string | null | undefined): string | null 
   }
 }
 
-const GEMINI_MODELS = [
-  {
-    value: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite (Recommandé — Rapide & Quotas élevés)',
-  },
-  {
-    value: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash-Lite (Rapide / Secours)',
-  },
-  { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Standard)' },
-  { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Précis)' },
-  {
-    value: 'gemini-3-flash-preview',
-    label: 'Gemini 3 Flash Preview (Quota limité)',
-  },
-];
-
 export default function App() {
   const [session, setSession] = useState<AdminSession | null>(() =>
     getStoredAdminSession(),
@@ -127,10 +96,14 @@ export default function App() {
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('queue');
-  const [visitedTabs, setVisitedTabs] = useState<Set<AdminTab>>(
-    () => new Set(['queue']),
+  const [activePage, setActivePage] = useState<AdminPage>('dashboard');
+  const [visitedPages, setVisitedPages] = useState<Set<AdminPage>>(
+    () => new Set(['dashboard']),
   );
+
+  const [analytics, setAnalytics] = useState<FbAnalyticsResponse | null>(null);
+  const [analyticsDays, setAnalyticsDays] = useState<number>(14);
+  const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(false);
 
   const [config, setConfig] = useState<FbIngestionConfig | null>(null);
   const [groups, setGroups] = useState<FbGroupTarget[]>([]);
@@ -164,6 +137,11 @@ export default function App() {
 
   const [originsRefreshNonce, setOriginsRefreshNonce] = useState(0);
   const [queueRefreshNonce, setQueueRefreshNonce] = useState(0);
+  const [iosSubscriptionsRefreshNonce, setIosSubscriptionsRefreshNonce] =
+    useState(0);
+  const [usersRefreshNonce, setUsersRefreshNonce] = useState(0);
+  const [pendingIosSubscriptionsCount, setPendingIosSubscriptionsCount] =
+    useState(0);
 
   const [toasts, setToasts] = useState<HudToast[]>([]);
   const [lastSummary, setLastSummary] = useState<RunSummary | null>(null);
@@ -179,7 +157,6 @@ export default function App() {
   const isBackfillCompletionRef = useRef(false);
   const runPollFailuresRef = useRef(0);
   const backfillPollFailuresRef = useRef(0);
-  const controlBarRef = useRef<HTMLElement | null>(null);
 
   const toastIdCounterRef = useRef(0);
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
@@ -372,11 +349,15 @@ export default function App() {
       setIsRefreshing(true);
       setLoadError(null);
       try {
-        const [cfg, grp, mat] = await Promise.all([
+        const [cfg, grp, mat, anl] = await Promise.all([
           fbIngestionService.getConfig(userId),
           fbIngestionService.listGroups(userId),
           fbIngestionService.getOverlapMatrix(userId),
+          fbIngestionService
+            .getAnalytics(userId, analyticsDays)
+            .catch(() => null),
         ]);
+        if (anl) setAnalytics(anl);
         serverConfigRef.current = cfg;
         hasLoadedConfigRef.current = true;
         wasRunActiveRef.current =
@@ -408,7 +389,16 @@ export default function App() {
         if (opts?.refreshSubTabs) {
           setQueueRefreshNonce((n) => n + 1);
           setOriginsRefreshNonce((n) => n + 1);
+          setIosSubscriptionsRefreshNonce((n) => n + 1);
+          setUsersRefreshNonce((n) => n + 1);
         }
+
+        adminPaymentsService
+          .getPendingCount()
+          .then((res) =>
+            setPendingIosSubscriptionsCount(res.pendingActivationCount || 0),
+          )
+          .catch(() => {});
 
         fbIngestionService
           .listRemoteSnapshots(userId)
@@ -436,12 +426,16 @@ export default function App() {
       }
       setLoading(true);
       try {
-        const [cfg, grp, mat] = await Promise.all([
+        const [cfg, grp, mat, anl] = await Promise.all([
           fbIngestionService.getConfig(userId),
           fbIngestionService.listGroups(userId),
           fbIngestionService.getOverlapMatrix(userId),
+          fbIngestionService
+            .getAnalytics(userId, analyticsDays)
+            .catch(() => null),
         ]);
         if (!active) return;
+        if (anl) setAnalytics(anl);
         serverConfigRef.current = cfg;
         hasLoadedConfigRef.current = true;
         wasRunActiveRef.current =
@@ -469,6 +463,15 @@ export default function App() {
         syncServerGroupsSnapshot(grp);
         setGroups(grp);
         setMatrix(mat.groups);
+
+        adminPaymentsService
+          .getPendingCount()
+          .then((res) => {
+            if (active) {
+              setPendingIosSubscriptionsCount(res.pendingActivationCount || 0);
+            }
+          })
+          .catch(() => {});
 
         fbIngestionService
           .listRemoteSnapshots(userId)
@@ -653,15 +656,33 @@ export default function App() {
       void pollRunStatusNow();
     }, autoSyncIntervalSec * 1000);
 
+    const iosPollId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        adminPaymentsService
+          .getPendingCount()
+          .then((res) =>
+            setPendingIosSubscriptionsCount(res.pendingActivationCount || 0),
+          )
+          .catch(() => {});
+      }
+    }, 30000);
+
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         void pollRunStatusNow();
+        adminPaymentsService
+          .getPendingCount()
+          .then((res) =>
+            setPendingIosSubscriptionsCount(res.pendingActivationCount || 0),
+          )
+          .catch(() => {});
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       clearInterval(intervalId);
+      clearInterval(iosPollId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [userId, isAdmin, hasConfig, autoSyncIntervalSec, pollRunStatusNow]);
@@ -1455,15 +1476,35 @@ export default function App() {
     }
   };
 
-  const selectTab = useCallback((tab: AdminTab) => {
-    setActiveTab(tab);
-    setVisitedTabs((prev) => {
-      if (prev.has(tab)) return prev;
+  const selectPage = useCallback((page: AdminPage) => {
+    setActivePage(page);
+    setVisitedPages((prev) => {
+      if (prev.has(page)) return prev;
       const next = new Set(prev);
-      next.add(tab);
+      next.add(page);
       return next;
     });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  // Reload analytics when period changes or after moderation/scrape updates
+  useEffect(() => {
+    if (!userId || !isAdmin || authChecking) return;
+    let active = true;
+    setAnalyticsLoading(true);
+    fbIngestionService
+      .getAnalytics(userId, analyticsDays)
+      .then((res) => {
+        if (active) setAnalytics(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAnalyticsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId, isAdmin, authChecking, analyticsDays, queueRefreshNonce, originsRefreshNonce]);
 
   const handleGroupError = useCallback(
     (msg: string) => pushToast({ kind: 'err', title: 'Erreur groupe', text: msg }),
@@ -1477,13 +1518,13 @@ export default function App() {
   );
 
   const handleScrollToTop = useCallback(() => {
-    controlBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, []);
+    selectPage('scraper');
+  }, [selectPage]);
 
   const handleFocusOriginsTab = useCallback(() => {
-    selectTab('origins');
+    selectPage('properties');
     setShowBackfillCard(true);
-  }, [selectTab]);
+  }, [selectPage]);
 
   const handleDismissBackfillCard = useCallback(() => {
     setShowBackfillCard(false);
@@ -1491,8 +1532,8 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#F5F5F7] dark:bg-zinc-950 flex items-center justify-center">
-        <div className="inline-flex items-center gap-2 text-sm text-zinc-500">
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="inline-flex items-center gap-2.5 px-5 py-3 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm text-sm font-semibold text-slate-600 dark:text-slate-300">
           <Loader2 className="w-5 h-5 animate-spin text-brand-green" />
           Vérification de la session administrateur...
         </div>
@@ -1502,641 +1543,97 @@ export default function App() {
 
   if (!currentUser || !isAdmin) {
     return (
-      <div className="min-h-screen bg-[#F5F5F7] dark:bg-zinc-950">
-        <AdminHeader user={null} onLogout={() => handleLogout()} />
-        <div className="max-w-md mx-auto px-4 pt-16 pb-16">
-          <div className="bg-white dark:bg-zinc-900 rounded-[2rem] p-8 border border-zinc-200/80 dark:border-zinc-800 space-y-5 shadow-sm">
-            <div className="text-center space-y-2">
-              <ShieldAlert className="w-11 h-11 text-brand-green mx-auto" />
-              <h1 className="text-xl font-bold text-zinc-900 dark:text-white">
-                Portail Administrateur Privé
-              </h1>
-              <p className="text-xs text-zinc-500">
-                Application réservée à l&apos;équipe TranoGasy. Authentifiez-vous
-                pour piloter le scraper Facebook 24/7 et la validation.
-              </p>
-            </div>
-
-            {loginError && (
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
-                {loginError}
-              </div>
-            )}
-
-            <form onSubmit={handleAdminSignIn} className="space-y-3.5 text-left">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
-                  Téléphone ou Email Admin
-                </label>
-                <input
-                  type="text"
-                  required
-                  autoComplete="username"
-                  value={loginIdentifier}
-                  onChange={(e) => setLoginIdentifier(e.target.value)}
-                  placeholder="0340000001 ou admin@tranogasy.mg"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm focus:outline-none focus:ring-2 focus:ring-brand-green"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-300 mb-1">
-                  Mot de passe
-                </label>
-                <input
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-sm focus:outline-none focus:ring-2 focus:ring-brand-green"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loginBusy}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-brand-green text-white text-xs font-bold hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
-              >
-                {loginBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Lock className="w-4 h-4" />
-                )}
-                Se connecter à l&apos;administration
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
+      <AdminLoginPage
+        identifier={loginIdentifier}
+        password={loginPassword}
+        busy={loginBusy}
+        error={loginError}
+        onChangeIdentifier={setLoginIdentifier}
+        onChangePassword={setLoginPassword}
+        onSubmit={handleAdminSignIn}
+      />
     );
   }
 
+  const activeGroupsCount = groups.filter((g) => g.isActive).length;
+  const pendingCount = analytics?.breakdown?.pending ?? 0;
+
   return (
-    <div className="min-h-screen bg-[#F5F5F7] dark:bg-zinc-950 pb-20">
-      <AdminHeader user={currentUser} onLogout={() => handleLogout()} />
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
-        {/* Top Master Control Bar */}
-        <section
-          ref={controlBarRef}
-          className="bg-white dark:bg-zinc-900 rounded-[2rem] p-6 border border-zinc-200/80 dark:border-zinc-800 shadow-sm space-y-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-3">
-                <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">
-                  Administration Ingestion Facebook
-                </h1>
-                {config && (
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-colors duration-150 ${
-                      config.isLive
-                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
-                    }`}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        config.isLive
-                          ? 'bg-emerald-500 animate-pulse'
-                          : 'bg-zinc-400'
-                      }`}
-                    />
-                    {config.isLive ? 'LIVE (Actif)' : 'EN PAUSE'}
-                  </span>
-                )}
-                {syncingConfig && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-zinc-500">
-                Contrôlez la collecte Bright Data, le filtrage IA Gemini, le stock
-                d&apos;images GCS et la validation humaine rapide avant mise en
-                ligne.
-              </p>
-            </div>
-
-            {config && (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void updateConfigPatch({ isLive: !config.isLive })
-                  }
-                  className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold shadow-sm transition-colors duration-150 cursor-pointer ${
-                    config.isLive
-                      ? 'bg-amber-500 text-white hover:bg-amber-600'
-                      : 'bg-brand-green text-white hover:opacity-95'
-                  }`}
-                >
-                  {config.isLive ? (
-                    <Pause className="w-4 h-4" />
-                  ) : (
-                    <Power className="w-4 h-4" />
-                  )}
-                  {config.isLive ? 'Mettre en PAUSE' : 'Activer en LIVE'}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={runActive}
-                  onClick={() => void handleRunActiveGroups()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-bold bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 transition disabled:opacity-50 cursor-pointer"
-                >
-                  {runActive ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Play className="w-4 h-4" />
-                  )}
-                  {runActive
-                    ? `Collecte (${config.lastRunProgress?.percent ?? 5}%)...`
-                    : 'Lancer collecte maintenant'}
-                </button>
-
-                {runActive && (
-                  <button
-                    type="button"
-                    disabled={isCancellingRun}
-                    onClick={() => void handleCancelRun()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full text-xs font-bold border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 transition disabled:opacity-50 cursor-pointer"
-                  >
-                    {isCancellingRun ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Ban className="w-3.5 h-3.5" />
-                    )}
-                    Annuler
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={isRefreshing}
-                  onClick={() => void loadAll({ refreshSubTabs: true })}
-                  title="Rafraîchir en arrière-plan"
-                  className="p-2.5 rounded-full border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 text-zinc-600 dark:text-zinc-300 ${
-                      isRefreshing ? 'animate-spin' : ''
-                    }`}
-                  />
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Runtime Settings Row */}
-          {config && (
-            <div className="pt-4 border-t border-zinc-200/70 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40">
-                <label className="block font-semibold text-zinc-500 mb-1">
-                  Fréquence de collecte (Poll Interval)
-                </label>
-                <select
-                  value={config.pollIntervalMinutes}
-                  onChange={(e) =>
-                    void updateConfigPatch({
-                      pollIntervalMinutes: Number(e.target.value),
-                    })
-                  }
-                  className="w-full px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-semibold"
-                >
-                  <option value={10}>
-                    Toutes les 10 minutes (Ultra-réactif)
-                  </option>
-                  <option value={15}>Toutes les 15 minutes</option>
-                  <option value={30}>Toutes les 30 minutes (Équilibré)</option>
-                  <option value={60}>Toutes les 60 minutes (Économie)</option>
-                </select>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40">
-                <label className="block font-semibold text-zinc-500 mb-1 flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 text-brand-green" /> Modèle
-                  Gemini
-                </label>
-                <select
-                  value={config.geminiModel}
-                  onChange={(e) =>
-                    void updateConfigPatch({ geminiModel: e.target.value })
-                  }
-                  className="w-full px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-semibold"
-                >
-                  {GEMINI_MODELS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40 flex flex-col justify-between">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-zinc-500">
-                    Heures actives Tana ({config.activeHourStart}h–
-                    {config.activeHourEnd}h)
-                  </span>
-                  <AsyncToggleSwitch
-                    checked={config.onlyActiveHours}
-                    size="sm"
-                    label="Activer la collecte uniquement pendant les heures actives de Tana"
-                    onToggle={() =>
-                      void updateConfigPatch({
-                        onlyActiveHours: !config.onlyActiveHours,
-                      })
-                    }
-                  />
-                </div>
-                <p className="text-[11px] text-zinc-400 mt-1">
-                  Économise ~33% de crédits la nuit (UTC+3).
-                </p>
-              </div>
-
-              {/* Zero-cost Snapshot Import */}
-              <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-800/40">
-                <label className="block font-semibold text-zinc-500 mb-1">
-                  Importer Snapshot Bright Data (Gratuit)
-                </label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={snapshotInput}
-                    onChange={(e) => setSnapshotInput(e.target.value)}
-                    list="bd-snapshots"
-                    placeholder="sd_..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-mono text-[11px]"
-                  />
-                  <datalist id="bd-snapshots">
-                    {snapshots.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.id} ({s.dataset_size ?? '?'} items)
-                      </option>
-                    ))}
-                  </datalist>
-                  <button
-                    type="button"
-                    disabled={runActive}
-                    onClick={() => void handleImportSnapshot()}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-green text-white font-bold disabled:opacity-50 cursor-pointer"
-                  >
-                    {runActive ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Download className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Zero-Touch Auto-Validation Control Row */}
-          {config && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-900/60 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-brand-green/15 text-brand-green flex items-center justify-center shrink-0">
-                  <Zap className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-zinc-900 dark:text-white">
-                      Validation Automatique IA (&laquo; Zero-Touch &raquo;)
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        (config.autoApproveEnabled ?? true)
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-                          : 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
-                      }`}
-                    >
-                      {(config.autoApproveEnabled ?? true) ? 'ACTIF' : 'MANUEL'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Publie automatiquement les annonces complètes (téléphone,
-                    photo, Fokontany fiable et score suffisant).
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-1.5 font-semibold text-zinc-600 dark:text-zinc-300">
-                  <span>Score min :</span>
-                  <select
-                    value={config.autoApproveMinQualityScore ?? 75}
-                    onChange={(e) =>
-                      void updateConfigPatch({
-                        autoApproveMinQualityScore: Number(e.target.value),
-                      })
-                    }
-                    className="px-2.5 py-1 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 font-bold text-xs"
-                  >
-                    <option value={65}>65 / 100 (Large)</option>
-                    <option value={75}>75 / 100 (Recommandé)</option>
-                    <option value={85}>85 / 100 (Strict)</option>
-                  </select>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    void updateConfigPatch({
-                      autoApproveAllowEstimatedPrice: !(
-                        config.autoApproveAllowEstimatedPrice ?? true
-                      ),
-                    })
-                  }
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold transition cursor-pointer ${
-                    (config.autoApproveAllowEstimatedPrice ?? true)
-                      ? 'bg-brand-green/15 border-brand-green/40 text-brand-green'
-                      : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-500'
-                  }`}
-                  title="Auto-publier aussi les annonces complètes sans prix explicite en affichant l'Estimation TranoGasy"
-                >
-                  <span>
-                    {(config.autoApproveAllowEstimatedPrice ?? true) ? '✓' : '○'}{' '}
-                    Inclure Prix Estimé IA
-                  </span>
-                </button>
-
-                <AsyncToggleSwitch
-                  checked={config.autoApproveEnabled ?? true}
-                  size="sm"
-                  label="Activer l'auto-publication IA des annonces fiables"
-                  onToggle={() =>
-                    void updateConfigPatch({
-                      autoApproveEnabled: !(config.autoApproveEnabled ?? true),
-                    })
-                  }
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Live Cycle Cockpit, Countdown, Heartbeat & Activity Log */}
-          {config && (
-            <div className="space-y-3 pt-1">
-              <ScraperCycleCockpit
-                config={config}
-                groups={groups}
-                runActive={runActive}
-                launchingMode={launchingMode}
-                isRefreshing={isRefreshing}
-                recoveringSnapshotId={recoveringSnapshotId}
-                autoSyncIntervalSec={autoSyncIntervalSec}
-                onToggleLive={() =>
-                  void updateConfigPatch({ isLive: !config.isLive })
-                }
-                onRunNow={() => void handleRunActiveGroups()}
-                onOpenGroupsTab={() => selectTab('groups')}
-                onSelectSnapshotId={(id) => {
-                  setSnapshotInput(id);
-                  pushToast(
-                    {
-                      kind: 'ok',
-                      title: 'Snapshot prêt à importer',
-                      text: `${id} sélectionné dans le champ d'import gratuit.`,
-                    },
-                    3000,
-                  );
-                }}
-                onRecoverPendingSnapshot={(id) =>
-                  void handleRecoverPendingSnapshot(id)
-                }
-                onDismissPendingSnapshot={(id) =>
-                  void handleDismissPendingSnapshot(id)
-                }
-                onRefreshNow={() => void pollRunStatusNow()}
-              />
-
-              {runActive ? (
-                <OperationProgressCard
-                  title={
-                    config.lastPollStatus === 'importing_snapshot' ||
-                    launchingMode === 'snapshot'
-                      ? `Import Snapshot Bright Data${
-                          config.lastSnapshotId
-                            ? ` (${config.lastSnapshotId})`
-                            : ''
-                        }`
-                      : `Collecte Scraper Facebook${
-                          config.lastSnapshotId
-                            ? ` (${config.lastSnapshotId})`
-                            : ''
-                        }`
-                  }
-                  status="running"
-                  message={config.lastPollMessage || 'Traitement en cours...'}
-                  detail={config.lastRunProgress?.detail || null}
-                  percent={
-                    config.lastRunProgress?.percent ??
-                    (config.lastRunProgress && config.lastRunProgress.total > 0
-                      ? Math.round(
-                          (config.lastRunProgress.current /
-                            config.lastRunProgress.total) *
-                            100,
-                        )
-                      : 6)
-                  }
-                  countLabel={
-                    config.lastRunProgress?.unit === 'posts' &&
-                    config.lastRunProgress.total > 0
-                      ? `${config.lastRunProgress.current} / ${config.lastRunProgress.total} posts`
-                      : config.lastSnapshotId
-                        ? `ID: ${config.lastSnapshotId}`
-                        : null
-                  }
-                  startedAt={config.lastPollStartedAt}
-                  etaSeconds={config.lastRunProgress?.etaSeconds ?? null}
-                  etaFallbackLabel={getScraperEtaFallback(config.lastPollPhase)}
-                  steps={buildScraperPipelineSteps(
-                    config.lastPollPhase,
-                    config.lastPollStatus === 'importing_snapshot' ||
-                      launchingMode === 'snapshot',
-                  )}
-                  pollWarning={runPollWarning}
-                  isCancelling={isCancellingRun}
-                  onCancel={() => void handleCancelRun()}
-                  onRefreshNow={() => void pollRunStatusNow()}
-                />
-              ) : runOutcomeCard ? (
-                <OperationProgressCard
-                  title={
-                    launchingMode === 'snapshot'
-                      ? 'Résultat import Snapshot Bright Data'
-                      : 'Résultat collecte Scraper Facebook'
-                  }
-                  status={runOutcomeCard.status}
-                  message={runOutcomeCard.message}
-                  percent={runOutcomeCard.status === 'completed' ? 100 : 0}
-                  elapsedSec={runOutcomeCard.elapsedSec}
-                  onRetry={
-                    runOutcomeCard.status === 'error' ||
-                    runOutcomeCard.status === 'cancelled'
-                      ? () =>
-                          void (launchingMode === 'snapshot'
-                            ? handleImportSnapshot()
-                            : handleRunActiveGroups())
-                      : undefined
-                  }
-                  onDismiss={() => setRunOutcomeCard(null)}
-                />
-              ) : null}
-
-              {config.lastError && (
-                <div className="p-3 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 flex items-start justify-between gap-3 text-xs text-red-700 dark:text-red-300">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div className="min-w-0 break-words">
-                      <span className="font-bold">Dernière erreur : </span>
-                      <span>{config.lastError}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void updateConfigPatch({ lastError: null })}
-                    title="Effacer cette alerte"
-                    className="p-1 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/40 shrink-0 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
+    <>
+      <AdminLayout
+        user={currentUser}
+        activePage={activePage}
+        onSelectPage={selectPage}
+        pendingCount={pendingCount}
+        pendingIosSubscriptionsCount={pendingIosSubscriptionsCount}
+        activeGroupsCount={activeGroupsCount}
+        totalGroupsCount={groups.length}
+        isLive={Boolean(config?.isLive)}
+        runActive={runActive}
+        runPercent={config?.lastRunProgress?.percent ?? null}
+        statusHeadline={config?.schedulerDiagnostics?.headline ?? null}
+        isRefreshing={isRefreshing}
+        onRefresh={() => void loadAll({ refreshSubTabs: true })}
+        onRunNow={() => void handleRunActiveGroups()}
+        onLogout={() => handleLogout()}
+      >
         {loadError && !config && (
-          <div className="px-5 py-3.5 rounded-2xl text-xs font-semibold flex items-center justify-between bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-200 border border-red-200 dark:border-red-900">
+          <div className="mb-6 px-5 py-4 rounded-3xl text-xs font-semibold flex items-center justify-between bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-200 border border-rose-200 dark:border-rose-900">
             <span>{loadError}</span>
             <button
               type="button"
               onClick={() => void loadAll()}
-              className="px-3 py-1 rounded-full bg-red-700 text-white text-[11px] font-bold hover:opacity-90 cursor-pointer"
+              className="px-4 py-1.5 rounded-full bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
             >
               Réessayer
             </button>
           </div>
         )}
 
-        {displayedSummary && (
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 border border-zinc-200/80 dark:border-zinc-800 flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-bold text-zinc-900 dark:text-white">
-              Résumé {displayedSummary.snapshotId} :
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-              +{displayedSummary.candidatesCreated} créés
-            </span>
-            {(displayedSummary.autoApprovedCount ?? 0) > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-green/15 text-brand-green font-bold">
-                <Zap className="w-3 h-3" /> {displayedSummary.autoApprovedCount}{' '}
-                auto-publiés
-              </span>
-            )}
-            <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">
-              {displayedSummary.duplicateSkipped} doublons (
-              {displayedSummary.crossGroupOverlaps} inter-groupes)
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">
-              {displayedSummary.landSkipped} terrains ignorés
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">
-              {displayedSummary.videoOnlySkipped} vidéos ignorées
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">
-              {displayedSummary.spamSkipped} spams/recherches
-            </span>
-            <span className="text-zinc-400">
-              ({displayedSummary.geminiCalls} appels Gemini
-              {(typeof displayedSummary.placesCacheHits === 'number' ||
-                typeof displayedSummary.placesApiCalls === 'number') && (
-                <>
-                  {' '}
-                  • {displayedSummary.placesCacheHits ?? 0} cache Geo •{' '}
-                  {displayedSummary.placesApiCalls ?? 0} API Places
-                </>
-              )}
-              )
-            </span>
-            {displayedSummary.errors && displayedSummary.errors.length > 0 && (
-              <span
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200 font-semibold"
-                title={displayedSummary.errors.join('\n')}
-              >
-                <AlertTriangle className="w-3 h-3" />
-                {displayedSummary.errors.length} avertissement(s)
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => selectTab('queue')}
-            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold transition cursor-pointer ${
-              activeTab === 'queue'
-                ? 'bg-brand-green text-white shadow-sm'
-                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800'
-            }`}
-          >
-            <CheckSquare className="w-4 h-4" /> File de validation rapide
-          </button>
-
-          <button
-            type="button"
-            onClick={() => selectTab('groups')}
-            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold transition cursor-pointer ${
-              activeTab === 'groups'
-                ? 'bg-brand-green text-white shadow-sm'
-                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800'
-            }`}
-          >
-            <Layers className="w-4 h-4" /> Groupes cibles &amp; Fréquence (
-            {groups.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => selectTab('matrix')}
-            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold transition cursor-pointer ${
-              activeTab === 'matrix'
-                ? 'bg-brand-green text-white shadow-sm'
-                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800'
-            }`}
-          >
-            <GitCompare className="w-4 h-4" /> Matrice de similarité
-          </button>
-
-          <button
-            type="button"
-            onClick={() => selectTab('origins')}
-            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold transition cursor-pointer ${
-              activeTab === 'origins'
-                ? 'bg-brand-green text-white shadow-sm'
-                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" /> Origines &amp; Réclamations
-          </button>
-        </div>
-
-        {/* Tab Views */}
         {loading || !config ? (
-          <div className="py-20 flex items-center justify-center gap-2 text-sm text-zinc-500">
-            <Loader2 className="w-5 h-5 animate-spin text-brand-green" />{' '}
-            Chargement de la console...
+          <div className="py-24 flex items-center justify-center gap-2.5 text-sm font-semibold text-slate-500">
+            <Loader2 className="w-5 h-5 animate-spin text-brand-green" />
+            Chargement de votre espace TranoGasy...
           </div>
         ) : (
           <>
-            {visitedTabs.has('queue') && (
-              <div className={activeTab === 'queue' ? 'block' : 'hidden'}>
+            {/* Page 1: Dashboard */}
+            {activePage === 'dashboard' && (
+              <DashboardPage
+                analytics={analytics}
+                analyticsLoading={analyticsLoading}
+                days={analyticsDays}
+                onChangeDays={setAnalyticsDays}
+                config={config}
+                runActive={runActive}
+                pendingIosSubscriptionsCount={pendingIosSubscriptionsCount}
+                onRunNow={() => void handleRunActiveGroups()}
+                onToggleLive={() =>
+                  void updateConfigPatch({ isLive: !config.isLive })
+                }
+                onNavigate={selectPage}
+              />
+            )}
+
+            {/* Page 1b: Users Analytics & Directory */}
+            {visitedPages.has('users') && (
+              <div className={activePage === 'users' ? 'block' : 'hidden'}>
+                <UsersPage
+                  refreshNonce={usersRefreshNonce}
+                  onPushToast={pushToast}
+                />
+              </div>
+            )}
+
+            {/* Page 2: Validation Queue */}
+            {visitedPages.has('validation') && (
+              <div className={activePage === 'validation' ? 'block' : 'hidden'}>
+                <PageHeader
+                  badge="Modération"
+                  subtitle="File d'attente"
+                  title="Validation des annonces"
+                  description="Vérifiez, corrigez rapidement et publiez les maisons collectées qui nécessitent une attention humaine."
+                />
                 <ValidationQueueTab
                   userId={userId}
                   groups={groups}
@@ -2148,36 +1645,28 @@ export default function App() {
               </div>
             )}
 
-            {visitedTabs.has('groups') && (
-              <div className={activeTab === 'groups' ? 'block' : 'hidden'}>
-                <GroupsManagerTab
-                  userId={userId}
-                  groups={groups}
-                  config={config}
-                  isAnyRunActive={runActive}
-                  syncingGroupIds={syncingGroupIds}
-                  onUpdateGroup={handleUpdateGroupOptimistic}
-                  onDeleteGroup={handleDeleteGroupOptimistic}
-                  onGroupAdded={handleGroupAdded}
-                  onStartSingleGroupRun={handleStartSingleGroupRun}
-                  onCancelRun={handleCancelRun}
-                  onError={handleGroupError}
+            {/* Page 2b: iOS Mobile Subscriptions */}
+            {visitedPages.has('subscriptions') && (
+              <div
+                className={activePage === 'subscriptions' ? 'block' : 'hidden'}
+              >
+                <IosSubscriptionsPage
+                  refreshNonce={iosSubscriptionsRefreshNonce}
+                  onPendingCountChange={setPendingIosSubscriptionsCount}
+                  onPushToast={pushToast}
                 />
               </div>
             )}
 
-            {visitedTabs.has('matrix') && (
-              <div className={activeTab === 'matrix' ? 'block' : 'hidden'}>
-                <OverlapMatrixTab
-                  matrix={matrix}
-                  syncingGroupIds={syncingGroupIds}
-                  onUpdateGroup={handleUpdateGroupOptimistic}
+            {/* Page 3: Published Properties & Claims */}
+            {visitedPages.has('properties') && (
+              <div className={activePage === 'properties' ? 'block' : 'hidden'}>
+                <PageHeader
+                  badge="Catalogue"
+                  subtitle="En ligne"
+                  title="Annonces publiées"
+                  description="Consultez toutes les propriétés publiées sur TranoGasy, leur origine et le suivi des réclamations propriétaires."
                 />
-              </div>
-            )}
-
-            {visitedTabs.has('origins') && (
-              <div className={activeTab === 'origins' ? 'block' : 'hidden'}>
                 <PublishedOriginsTab
                   userId={userId}
                   backfillJob={backfillJob}
@@ -2194,9 +1683,123 @@ export default function App() {
                 />
               </div>
             )}
+
+            {/* Page 4: Live Scraper Activity */}
+            {activePage === 'scraper' && (
+              <ScraperActivityPage
+                config={config}
+                groups={groups}
+                runActive={runActive}
+                launchingMode={launchingMode}
+                isRefreshing={isRefreshing}
+                isCancellingRun={isCancellingRun}
+                recoveringSnapshotId={recoveringSnapshotId}
+                autoSyncIntervalSec={autoSyncIntervalSec}
+                runPollWarning={runPollWarning}
+                runOutcomeCard={runOutcomeCard}
+                displayedSummary={displayedSummary}
+                pipelineSteps={buildScraperPipelineSteps(
+                  config.lastPollPhase,
+                  config.lastPollStatus === 'importing_snapshot' ||
+                    launchingMode === 'snapshot',
+                )}
+                etaFallbackLabel={getScraperEtaFallback(config.lastPollPhase)}
+                onToggleLive={() =>
+                  void updateConfigPatch({ isLive: !config.isLive })
+                }
+                onRunNow={() => void handleRunActiveGroups()}
+                onCancelRun={() => void handleCancelRun()}
+                onRetryRun={() =>
+                  void (launchingMode === 'snapshot'
+                    ? handleImportSnapshot()
+                    : handleRunActiveGroups())
+                }
+                onDismissOutcome={() => setRunOutcomeCard(null)}
+                onDismissLastError={() =>
+                  void updateConfigPatch({ lastError: null })
+                }
+                onRefreshNow={() => void pollRunStatusNow()}
+                onSelectSnapshotId={(id) => {
+                  setSnapshotInput(id);
+                  selectPage('settings');
+                  pushToast(
+                    {
+                      kind: 'ok',
+                      title: 'Snapshot prêt à importer',
+                      text: `${id} pré-rempli dans Paramètres > Import Snapshot.`,
+                    },
+                    3500,
+                  );
+                }}
+                onRecoverPendingSnapshot={(id) =>
+                  void handleRecoverPendingSnapshot(id)
+                }
+                onDismissPendingSnapshot={(id) =>
+                  void handleDismissPendingSnapshot(id)
+                }
+                onNavigate={selectPage}
+              />
+            )}
+
+            {/* Page 5: Facebook Groups */}
+            {visitedPages.has('groups') && (
+              <div className={activePage === 'groups' ? 'block' : 'hidden'}>
+                <PageHeader
+                  badge={`${activeGroupsCount} actifs`}
+                  subtitle="Sources Facebook"
+                  title="Groupes Facebook"
+                  description="Ajoutez, activez ou ajustez le volume de collecte pour chaque groupe immobilier surveillé."
+                />
+                <GroupsManagerTab
+                  userId={userId}
+                  groups={groups}
+                  config={config}
+                  isAnyRunActive={runActive}
+                  syncingGroupIds={syncingGroupIds}
+                  onUpdateGroup={handleUpdateGroupOptimistic}
+                  onDeleteGroup={handleDeleteGroupOptimistic}
+                  onGroupAdded={handleGroupAdded}
+                  onStartSingleGroupRun={handleStartSingleGroupRun}
+                  onCancelRun={handleCancelRun}
+                  onError={handleGroupError}
+                />
+              </div>
+            )}
+
+            {/* Page 6: Overlap Matrix */}
+            {visitedPages.has('overlap') && (
+              <div className={activePage === 'overlap' ? 'block' : 'hidden'}>
+                <PageHeader
+                  badge="Optimisation"
+                  subtitle="Qualité des sources"
+                  title="Analyse des doublons"
+                  description="Identifiez les groupes Facebook qui publient les mêmes annonces afin d'économiser des crédits de collecte."
+                />
+                <OverlapMatrixTab
+                  matrix={matrix}
+                  syncingGroupIds={syncingGroupIds}
+                  onUpdateGroup={handleUpdateGroupOptimistic}
+                />
+              </div>
+            )}
+
+            {/* Page 7: Settings */}
+            {activePage === 'settings' && (
+              <SettingsPage
+                config={config}
+                syncingConfig={syncingConfig}
+                runActive={runActive}
+                snapshots={snapshots}
+                snapshotInput={snapshotInput}
+                onChangeSnapshotInput={setSnapshotInput}
+                onImportSnapshot={() => void handleImportSnapshot()}
+                onUpdateConfig={(patch) => void updateConfigPatch(patch)}
+                onNavigate={selectPage}
+              />
+            )}
           </>
         )}
-      </main>
+      </AdminLayout>
 
       <FloatingOperationHud
         activeRun={
@@ -2228,6 +1831,6 @@ export default function App() {
         toasts={toasts}
         onDismissToast={dismissToast}
       />
-    </div>
+    </>
   );
 }

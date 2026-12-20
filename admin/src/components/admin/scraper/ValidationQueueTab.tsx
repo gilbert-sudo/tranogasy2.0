@@ -8,6 +8,7 @@ import {
   ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Copy,
   ExternalLink,
   ImagePlus,
@@ -105,6 +106,55 @@ function normalizeDescriptionLayout(text: string): string {
   return String(text || '')
     .replace(/\r\n?/g, '\n')
     .replace(/^\n+|\n+$/g, '');
+}
+
+const WAITLIST_TTL_DAYS = 7;
+
+function getPendingExpirationMeta(createdAt?: string): {
+  label: string;
+  title: string;
+  badgeClass: string;
+} | null {
+  if (!createdAt) return null;
+  const createdMs = new Date(createdAt).getTime();
+  if (!Number.isFinite(createdMs)) return null;
+  const expiresMs = createdMs + WAITLIST_TTL_DAYS * 24 * 60 * 60 * 1000;
+  const remainingMs = expiresMs - Date.now();
+  const expiresLabel = new Date(expiresMs).toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  if (remainingMs <= 0) {
+    return {
+      label: 'Expirée (> 7j)',
+      title: `Expirée depuis le ${expiresLabel} — suppression automatique imminente`,
+      badgeClass: 'bg-rose-600 text-white',
+    };
+  }
+  const remainingHours = Math.ceil(remainingMs / (60 * 60 * 1000));
+  if (remainingHours <= 24) {
+    return {
+      label: `Expire dans ${remainingHours}h`,
+      title: `Suppression automatique le ${expiresLabel} (limite 7 jours)`,
+      badgeClass: 'bg-rose-500 text-white',
+    };
+  }
+  const remainingDays = Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
+  if (remainingDays <= 2) {
+    return {
+      label: `Expire dans ${remainingDays}j`,
+      title: `Suppression automatique le ${expiresLabel} (limite 7 jours)`,
+      badgeClass: 'bg-amber-500 text-white',
+    };
+  }
+  return {
+    label: `Expire dans ${remainingDays}j`,
+    title: `Suppression automatique le ${expiresLabel} (limite 7 jours)`,
+    badgeClass:
+      'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  };
 }
 
 function toDraft(c: FbIngestedCandidate): CandidateDraft {
@@ -1070,6 +1120,19 @@ const CandidateReviewCard = React.memo(function CandidateReviewCard({
           >
             <Sparkles className="w-3 h-3" /> Confiance {candidate.aiConfidence}
           </span>
+
+          {candidate.status === 'pending' && (() => {
+            const exp = getPendingExpirationMeta(candidate.created_at);
+            if (!exp) return null;
+            return (
+              <span
+                title={exp.title}
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 ${exp.badgeClass}`}
+              >
+                <Clock className="w-3 h-3" /> {exp.label}
+              </span>
+            );
+          })()}
 
           {typeof candidate.extracted?.qualityScore === 'number' &&
             candidate.extracted.qualityScore > 0 && (
@@ -2945,6 +3008,7 @@ export default function ValidationQueueTab({
 
   const [reanalyzingAll, setReanalyzingAll] = useState(false);
   const [autoApprovingAll, setAutoApprovingAll] = useState(false);
+  const [purgingExpired, setPurgingExpired] = useState(false);
   const [cardVersions, setCardVersions] = useState<Record<string, number>>({});
   const [restoredDrafts, setRestoredDrafts] = useState<Record<string, CandidateDraft>>({});
   const [collapseSignal, setCollapseSignal] = useState<{ collapsed: boolean; seq: number }>({
@@ -3491,6 +3555,42 @@ export default function ValidationQueueTab({
     }
   };
 
+  const handlePurgeExpired = async () => {
+    if (purgingExpired) return;
+    setPurgingExpired(true);
+    const toastId = onPushToast({
+      kind: 'pending',
+      title: 'Nettoyage de la file (> 7 jours)...',
+      text: 'Suppression des annonces expirées et de leurs photos GCS',
+    });
+    try {
+      const res = await fbIngestionService.purgeExpiredCandidates(userId, 7);
+      onUpdateToast(
+        toastId,
+        {
+          kind: 'ok',
+          title: 'Nettoyage terminé',
+          text:
+            res.deletedCandidates > 0
+              ? `${res.deletedCandidates} annonce(s) expirée(s) et ${res.deletedGcsImages} photo(s) GCS supprimées.`
+              : 'Aucune annonce en attente de plus de 7 jours à supprimer.',
+        },
+        5500,
+      );
+      if (res.deletedCandidates > 0) {
+        await fetchCandidatesPage({ pageNum: 1, bumpCleanCards: true });
+      }
+    } catch (err) {
+      onUpdateToast(toastId, {
+        kind: 'err',
+        title: 'Erreur nettoyage',
+        text: (err as Error).message,
+      });
+    } finally {
+      setPurgingExpired(false);
+    }
+  };
+
   const laneBreakdown = useMemo(() => {
     if (statusFilter !== 'pending') {
       const cRecord = counts as unknown as Record<string, number | undefined>;
@@ -3764,20 +3864,37 @@ export default function ValidationQueueTab({
               </button>
 
               {counts.pending > 0 && (
-                <button
-                  type="button"
-                  disabled={autoApprovingAll}
-                  onClick={() => void handleAutoApproveEligible()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-violet-600 text-white hover:bg-violet-700 shadow-sm transition disabled:opacity-50 cursor-pointer"
-                  title="Publier automatiquement toutes les annonces en attente qui remplissent les critères Zero-Touch"
-                >
-                  {autoApprovingAll ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Zap className="w-3.5 h-3.5" />
-                  )}
-                  ⚡ Auto-publier les éligibles
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={autoApprovingAll}
+                    onClick={() => void handleAutoApproveEligible()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-violet-600 text-white hover:bg-violet-700 shadow-sm transition disabled:opacity-50 cursor-pointer"
+                    title="Publier automatiquement toutes les annonces en attente qui remplissent les critères Zero-Touch"
+                  >
+                    {autoApprovingAll ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Zap className="w-3.5 h-3.5" />
+                    )}
+                    ⚡ Auto-publier les éligibles
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={purgingExpired}
+                    onClick={() => void handlePurgeExpired()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-rose-600 text-white hover:bg-rose-700 shadow-sm transition disabled:opacity-50 cursor-pointer"
+                    title="Supprimer immédiatement les annonces en attente de plus de 7 jours et libérer leurs photos GCS (également automatique chaque heure)"
+                  >
+                    {purgingExpired ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Clock className="w-3.5 h-3.5" />
+                    )}
+                    Purger &gt; 7j
+                  </button>
+                </>
               )}
             </div>
           </div>

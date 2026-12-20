@@ -248,4 +248,174 @@ describe('PaymentsService security & iOS separation', () => {
       global.fetch = originalFetch;
     }
   });
+
+  it('allows admin to approve a confirmed iOS agency_assistance payment and unlock user contacts', async () => {
+    const paymentId = '507f1f77bcf86cd799439022';
+    const userId = '507f1f77bcf86cd799439011';
+    const adminId = '507f1f77bcf86cd799439099';
+
+    const claimedDoc: any = {
+      _id: paymentId,
+      ref: 'TG-AST-IOS1',
+      user: userId,
+      category: 'agency_assistance',
+      status: 'confirmed',
+      assistancePlanId: 'assistance_3d',
+      assistanceDurationHours: 72,
+      adminActivationStatus: 'approved',
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const paymentModel = {
+      findById: jest
+        .fn()
+        .mockReturnValueOnce({
+          exec: jest.fn().mockResolvedValue({
+            ...claimedDoc,
+            adminActivationStatus: 'pending',
+          }),
+        })
+        .mockReturnValueOnce({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              lean: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue(claimedDoc),
+              }),
+            }),
+          }),
+        }),
+      findOneAndUpdate: jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue(claimedDoc),
+      }),
+    };
+
+    const userModel = {
+      findById: jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue({
+              _id: userId,
+              username: 'iOS User',
+              phone: '0341122334',
+              subscriptionExpiresAt: null,
+            }),
+          }),
+        }),
+      }),
+      findByIdAndUpdate: jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue({
+              _id: userId,
+              username: 'iOS User',
+              subscriptionPlanLabel: '3 jours',
+            }),
+          }),
+        }),
+      }),
+    };
+
+    const { service, notificationsService } = createService({
+      paymentModel,
+      userModel,
+    });
+
+    const beforeMs = Date.now();
+    const result = await service.approveIosAssistancePayment(
+      paymentId,
+      adminId,
+      { note: 'Vérifié MVola' },
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.subscriptionPlanLabel).toBe('3 jours');
+    expect(result.subscriptionExpiresAt.getTime()).toBeGreaterThanOrEqual(
+      beforeMs + 72 * 3600 * 1000 - 1000,
+    );
+    expect(userModel.findByIdAndUpdate).toHaveBeenCalledWith(
+      userId,
+      {
+        $set: {
+          subscriptionExpiresAt: expect.any(Date),
+          subscriptionPlanLabel: '3 jours',
+        },
+      },
+      { new: true },
+    );
+    expect(notificationsService.createAndSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId,
+        data: expect.objectContaining({
+          type: 'subscription_activated',
+          ref: 'TG-AST-IOS1',
+        }),
+      }),
+    );
+  });
+
+  it('blocks admin approval if iOS payment is not confirmed by Papi yet', async () => {
+    const paymentId = '507f1f77bcf86cd799439023';
+    const paymentModel = {
+      findById: jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: paymentId,
+          category: 'agency_assistance',
+          status: 'pending',
+          adminActivationStatus: null,
+        }),
+      }),
+    };
+
+    const { service } = createService({ paymentModel });
+
+    await expect(
+      service.approveIosAssistancePayment(
+        paymentId,
+        '507f1f77bcf86cd799439099',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('allows admin to reject a pending iOS assistance payment without unlocking contacts', async () => {
+    const paymentId = '507f1f77bcf86cd799439024';
+    const paymentDoc: any = {
+      _id: paymentId,
+      category: 'agency_assistance',
+      status: 'confirmed',
+      assistancePlanId: 'assistance_24h',
+      assistanceDurationHours: 24,
+      adminActivationStatus: 'pending',
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const paymentModel = {
+      findById: jest
+        .fn()
+        .mockReturnValueOnce({
+          exec: jest.fn().mockResolvedValue(paymentDoc),
+        })
+        .mockReturnValueOnce({
+          populate: jest.fn().mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+              lean: jest.fn().mockReturnValue({
+                exec: jest.fn().mockResolvedValue(paymentDoc),
+              }),
+            }),
+          }),
+        }),
+    };
+
+    const { service, userModel } = createService({ paymentModel });
+
+    const result = await service.rejectIosAssistancePayment(
+      paymentId,
+      '507f1f77bcf86cd799439099',
+      { note: 'Doublon' },
+    );
+
+    expect(result.success).toBe(true);
+    expect(paymentDoc.adminActivationStatus).toBe('rejected');
+    expect(paymentDoc.adminNote).toBe('Doublon');
+    expect(userModel.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
 });

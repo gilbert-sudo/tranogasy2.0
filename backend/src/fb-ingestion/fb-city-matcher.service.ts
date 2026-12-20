@@ -169,7 +169,7 @@ export class FbCityMatcherService implements OnModuleInit {
   constructor(
     @InjectModel(City.name) private cityModel: Model<CityDocument>,
     @Optional() private readonly fbPlacesService?: FbPlacesService,
-  ) {}
+  ) { }
 
   onModuleInit(): void {
     // Warm in background so downloading 17k Fokontany from remote MongoDB never blocks HTTP port bind
@@ -369,9 +369,9 @@ export class FbCityMatcherService implements OnModuleInit {
       bias.regionTag === 'antananarivo'
         ? 'Antananarivo'
         : bias.regionTag
-            .split('-')
-            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-            .join(' ');
+          .split('-')
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ');
 
     const specificCleaned: Array<{ raw: string; norm: string }> = [];
     for (const rawHint of combinedRawHints) {
@@ -502,7 +502,7 @@ export class FbCityMatcherService implements OnModuleInit {
 
     const bestMatch =
       candidates.length > 0 &&
-      (candidates[0].distanceMeters ?? Infinity) <= maxBestDistanceMeters
+        (candidates[0].distanceMeters ?? Infinity) <= maxBestDistanceMeters
         ? candidates[0]
         : null;
 

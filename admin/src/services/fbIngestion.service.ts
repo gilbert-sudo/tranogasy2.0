@@ -442,6 +442,78 @@ export interface BackfillShadowOwnersResponse {
   avatarsPersisted: number;
 }
 
+export interface FbAnalyticsDailyPoint {
+  date: string;
+  label: string;
+  weekday: string;
+  scraped: number;
+  approved: number;
+  autoApproved: number;
+  manualApproved: number;
+  pending: number;
+  rejected: number;
+  totalPublished: number;
+  scraperPublished: number;
+  organicPublished: number;
+}
+
+export interface FbAnalyticsRunSpeedPoint {
+  id: string;
+  timeLabel: string;
+  trigger: FbRunTrigger;
+  status: 'completed' | 'cancelled' | 'error';
+  durationSec: number;
+  durationMin: number;
+  totalRawRecords: number;
+  candidatesCreated: number;
+  autoApprovedCount: number;
+  duplicateSkipped: number;
+  geminiCalls: number;
+  postsPerMin: number;
+}
+
+export interface FbAnalyticsResponse {
+  generatedAt: string;
+  days: number;
+  dailySeries: FbAnalyticsDailyPoint[];
+  speedMetrics: {
+    avgDurationSec: number;
+    avgPostsPerMin: number;
+    avgHousesPerRun: number;
+    housesToday: number;
+    housesYesterday: number;
+    publishedToday: number;
+    housesLast24h: number;
+    housesPrev24h: number;
+    housesLast7d: number;
+    avgHousesPerDay: number;
+    runsLast24h: number;
+    recentRuns: FbAnalyticsRunSpeedPoint[];
+  };
+  breakdown: {
+    totalCandidates: number;
+    pending: number;
+    approved: number;
+    autoApproved: number;
+    manualApproved: number;
+    rejected: number;
+    rentCount: number;
+    saleCount: number;
+    totalProperties: number;
+    scraperProperties: number;
+    organicProperties: number;
+  };
+  topGroups: Array<{
+    groupId: string;
+    name: string;
+    isActive: boolean;
+    uniqueAccepted: number;
+    approvedCount: number;
+    totalFetched: number;
+    measuredPostsPerDay: number;
+  }>;
+}
+
 export const fbIngestionService = {
   adminLogin: (identifier: string, password: string) =>
     apiFetch<{ message: string; user: AdminUser; authToken: string }>(
@@ -458,6 +530,12 @@ export const fbIngestionService = {
 
   getConfig: (_userId: string, options?: FetchOptions) =>
     apiFetch<FbIngestionConfig>('/fb-ingestion/config', options),
+
+  getAnalytics: (_userId: string, days = 14, options?: FetchOptions) =>
+    apiFetch<FbAnalyticsResponse>(
+      `/fb-ingestion/analytics?days=${encodeURIComponent(String(days))}`,
+      options,
+    ),
 
   updateConfig: (
     _userId: string,
@@ -630,6 +708,18 @@ export const fbIngestionService = {
       '/fb-ingestion/candidates/auto-approve-eligible',
       { method: 'POST', body: JSON.stringify({}) },
     ),
+
+  purgeExpiredCandidates: (_userId: string, ttlDays = 7) =>
+    apiFetch<{
+      deletedCandidates: number;
+      deletedGcsImages: number;
+      ttlDays: number;
+      cutoffIso: string;
+      skipped?: boolean;
+    }>('/fb-ingestion/candidates/purge-expired', {
+      method: 'POST',
+      body: JSON.stringify({ ttlDays }),
+    }),
 
   approveCandidate: (
     _userId: string,

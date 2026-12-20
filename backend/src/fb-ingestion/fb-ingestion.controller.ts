@@ -21,7 +21,7 @@ export class FbIngestionAuthController {
   constructor(
     private readonly fbIngestionService: FbIngestionService,
     private readonly configService: ConfigService,
-  ) {}
+  ) { }
 
   @Post('admin-login')
   adminLogin(
@@ -39,7 +39,7 @@ export class FbIngestionController {
   constructor(
     private readonly fbIngestionService: FbIngestionService,
     private readonly fbGcsService: FbGcsService,
-  ) {}
+  ) { }
 
   @Get('admin-me')
   getAdminMe(@Req() req: { adminUser?: Record<string, any> }) {
@@ -62,6 +62,12 @@ export class FbIngestionController {
   @Get('config')
   getConfig() {
     return this.fbIngestionService.getConfigWithDiagnostics();
+  }
+
+  @Get('analytics')
+  getAnalytics(@Query('days') days?: string) {
+    const parsedDays = days ? Number(days) : 14;
+    return this.fbIngestionService.getAnalytics(parsedDays);
   }
 
   @Get('resolve-location')
@@ -196,6 +202,11 @@ export class FbIngestionController {
   @Post('candidates/auto-approve-eligible')
   autoApproveEligibleCandidates() {
     return this.fbIngestionService.autoApprovePendingCandidates();
+  }
+
+  @Post('candidates/purge-expired')
+  purgeExpiredPendingCandidates(@Body() body?: { ttlDays?: number }) {
+    return this.fbIngestionService.purgeExpiredPendingCandidates(body?.ttlDays);
   }
 
   @Post('candidates/:id/reanalyze')

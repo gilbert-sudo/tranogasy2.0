@@ -4,10 +4,12 @@ import {
   Post,
   Body,
   Param,
+  Query,
   Headers,
   Req,
   HttpCode,
   HttpStatus,
+  UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
@@ -15,6 +17,7 @@ import {
   assertVerifiedUserMatchesIdentifier,
   extractRequiredVerifiedToken,
 } from '../common/auth.util';
+import { FbAdminGuard } from '../fb-ingestion/fb-admin.guard';
 import { PaymentsService } from './payments.service';
 import type {
   AssistancePlanId,
@@ -144,5 +147,83 @@ export class PaymentsController {
     );
     assertVerifiedUserMatchesIdentifier(verified, identifier, true);
     return this.paymentsService.getUserWallet(verified.userId);
+  }
+}
+
+@Controller('api/admin/payments')
+@UseGuards(FbAdminGuard)
+export class AdminPaymentsController {
+  constructor(private readonly paymentsService: PaymentsService) {}
+
+  @Get('ios-subscriptions')
+  listIosSubscriptions(
+    @Query('filter')
+    filter?: 'pending_activation' | 'approved' | 'rejected' | 'unpaid' | 'all',
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.paymentsService.listAdminIosSubscriptions({
+      filter,
+      search,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
+
+  @Get('ios-subscriptions/pending-count')
+  getIosPendingCount() {
+    return this.paymentsService.getAdminIosPendingCount();
+  }
+
+  @Post('ios-subscriptions/:paymentId/approve')
+  approveIosSubscription(
+    @Param('paymentId') paymentId: string,
+    @Body() body: { durationHours?: number; note?: string },
+    @Req() req: { adminUser?: { _id?: any } },
+  ) {
+    return this.paymentsService.approveIosAssistancePayment(
+      paymentId,
+      String(req.adminUser?._id || ''),
+      {
+        durationHours: body?.durationHours,
+        note: body?.note,
+      },
+    );
+  }
+
+  @Post('ios-subscriptions/:paymentId/reject')
+  rejectIosSubscription(
+    @Param('paymentId') paymentId: string,
+    @Body() body: { note?: string },
+    @Req() req: { adminUser?: { _id?: any } },
+  ) {
+    return this.paymentsService.rejectIosAssistancePayment(
+      paymentId,
+      String(req.adminUser?._id || ''),
+      {
+        note: body?.note,
+      },
+    );
+  }
+
+  @Post('ios-subscriptions/:paymentId/revoke')
+  revokeIosSubscription(
+    @Param('paymentId') paymentId: string,
+    @Body() body: { note?: string },
+    @Req() req: { adminUser?: { _id?: any } },
+  ) {
+    return this.paymentsService.revokeIosUserAccess(
+      paymentId,
+      String(req.adminUser?._id || ''),
+      {
+        note: body?.note,
+      },
+    );
+  }
+
+  @Post('ios-subscriptions/:ref/sync')
+  syncIosPaymentWithPapi(@Param('ref') ref: string) {
+    return this.paymentsService.verifyAndSyncPaymentStatus(ref);
   }
 }

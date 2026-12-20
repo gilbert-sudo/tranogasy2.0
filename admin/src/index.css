@@ -3,9 +3,29 @@
 
 @theme {
   --color-brand-green: #7cbd1e;
+  --color-brand-green-dark: #5d9612;
+  --color-brand-green-deep: #3f6d0a;
   --color-brand-red: #ec1c24;
   --color-brand-gold: #e4ac3c;
   --color-brand-blue: #1f3c88;
+  --font-display: "Outfit", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    transition: background-color 0.35s ease, color 0.35s ease;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+}
+
+.glass-panel {
+  @apply bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-200/70 dark:border-slate-800/80 shadow-sm;
 }
 
 .no-scrollbar::-webkit-scrollbar,

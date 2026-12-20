@@ -96,6 +96,8 @@ const SINGLE_BATCH_WAIT_TIMEOUT_MS = 900_000; // 15 min for <= 7 groups
 const MULTI_BATCH_WAIT_TIMEOUT_MS = 600_000; // 10 min per <= 7-group batch
 const PENDING_SNAPSHOT_CHECK_INTERVAL_MS = 45_000;
 const PENDING_SNAPSHOT_TTL_MS = 35 * 60_000; // 35 min max auto-recovery window
+const PENDING_CANDIDATE_TTL_DAYS = 7;
+const EXPIRED_PURGE_INTERVAL_MS = 60 * 60_000; // Check hourly for >7d pending listings
 
 export interface RunSummary {
   snapshotId: string;
@@ -118,6 +120,8 @@ export interface RunSummary {
 export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(FbIngestionService.name);
   private readonly ownerHost = os.hostname();
+  private lastExpiredPurgeMs = 0;
+  private isExpiredPurgeInProgress = false;
   private readonly ownerPid = process.pid;
   private readonly instanceId = `${this.ownerHost}:${this.ownerPid}:${crypto.randomUUID()}`;
   private schedulerTimer: NodeJS.Timeout | null = null;
@@ -161,11 +165,17 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     private readonly gcsService: FbGcsService,
     private readonly configService: ConfigService,
     @Optional() private readonly fbPlacesService?: FbPlacesService,
-  ) {}
+  ) { }
 
   async onModuleInit(): Promise<void> {
     await this.ensureBootstrapped();
     await this.recoverOrphanedJobsOnStartup();
+    // Immediately purge any pending waitlist listings older than 7 days (MongoDB + GCS photos)
+    void this.purgeExpiredPendingCandidates().catch((err) => {
+      this.logger.warn(
+        `Initial expired pending candidate purge failed: ${(err as Error).message}`,
+      );
+    });
     this.isSchedulerLoopStarted = true;
     // Check every 15s (plus precision timer near boundary) whether the poll interval has elapsed while isLive=true.
     this.schedulerTimer = setInterval(() => {
@@ -643,7 +653,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
 
     const secret = resolveAuthSecret(
       this.configService.get<string>('AUTH_TOKEN_SECRET') ||
-        this.configService.get<string>('JWT_SECRET'),
+      this.configService.get<string>('JWT_SECRET'),
       this.configService.get<string>('DATABASE_URI'),
     );
     const authToken = signAuthToken(
@@ -1098,10 +1108,10 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     const activePending = this.filterActivePendingSnapshots(cfg.pendingSnapshots);
     const targetEntry = snapshotId
       ? activePending.find((p) => p.snapshotId === snapshotId.trim()) || {
-          snapshotId: snapshotId.trim(),
-          triggeredAt: new Date().toISOString(),
-          groupsCount: 0,
-        }
+        snapshotId: snapshotId.trim(),
+        triggeredAt: new Date().toISOString(),
+        groupsCount: 0,
+      }
       : activePending[0];
 
     if (!targetEntry) {
@@ -1132,12 +1142,25 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
 
       const now = new Date();
       const nowMs = now.getTime();
+
+      // Periodically purge pending waitlist candidates older than 7 days (even when paused)
+      if (
+        !this.isExpiredPurgeInProgress &&
+        nowMs - this.lastExpiredPurgeMs >= EXPIRED_PURGE_INTERVAL_MS
+      ) {
+        this.lastExpiredPurgeMs = nowMs;
+        void this.purgeExpiredPendingCandidates().catch((err) => {
+          this.logger.warn(
+            `Scheduled expired pending candidate purge failed: ${(err as Error).message}`,
+          );
+        });
+      }
       const [activeGroupsCount, totalGroupsCount] =
         typeof (this.groupModel as any)?.countDocuments === 'function'
           ? await Promise.all([
-              this.groupModel.countDocuments({ isActive: true }),
-              this.groupModel.countDocuments({}),
-            ])
+            this.groupModel.countDocuments({ isActive: true }),
+            this.groupModel.countDocuments({}),
+          ])
           : [1, 1];
 
       const diag = this.computeSchedulerDiagnostics(
@@ -1359,9 +1382,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
           kind: 'scheduler_started',
           trigger: 'manual',
           title: 'Mode LIVE activé',
-          detail: `Surveillance automatique toutes les ${nextInterval} min (${
-            nextActiveHours ? `heures actives ${nextStart}h–${nextEnd}h Tana` : '24h/24'
-          }).`,
+          detail: `Surveillance automatique toutes les ${nextInterval} min (${nextActiveHours ? `heures actives ${nextStart}h–${nextEnd}h Tana` : '24h/24'
+            }).`,
         });
       } else {
         await this.appendActivityLog({
@@ -1634,21 +1656,21 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     const initialProgress: FbRunProgress =
       status === 'importing_snapshot'
         ? {
-            current: 0,
-            total: 100,
-            percent: 10,
-            etaSeconds: 15,
-            unit: 'percent',
-            detail: 'Téléchargement depuis Bright Data...',
-          }
+          current: 0,
+          total: 100,
+          percent: 10,
+          etaSeconds: 15,
+          unit: 'percent',
+          detail: 'Téléchargement depuis Bright Data...',
+        }
         : {
-            current: 0,
-            total: 100,
-            percent: 5,
-            etaSeconds: 90,
-            unit: 'percent',
-            detail: 'Envoi de la requête à Bright Data...',
-          };
+          current: 0,
+          total: 100,
+          percent: 5,
+          etaSeconds: 90,
+          unit: 'percent',
+          detail: 'Envoi de la requête à Bright Data...',
+        };
 
     const activeRunState: FbActiveRunState = {
       ownerId: this.instanceId,
@@ -1743,8 +1765,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       trigger === 'scheduled'
         ? 'Collecte automatique déclenchée'
         : trigger === 'snapshot'
-        ? `Import snapshot ${snapshotId || ''} démarré`
-        : 'Collecte manuelle démarrée';
+          ? `Import snapshot ${snapshotId || ''} démarré`
+          : 'Collecte manuelle démarrée';
     await this.appendActivityLog({
       kind: 'run_started',
       trigger,
@@ -1825,8 +1847,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
           trigger === 'scheduled'
             ? 'Collecte automatique terminée'
             : trigger === 'snapshot'
-            ? 'Import snapshot terminé'
-            : 'Collecte manuelle terminée',
+              ? 'Import snapshot terminé'
+              : 'Collecte manuelle terminée',
         detail: finalMessage,
         snapshotId: summary.snapshotId || null,
         durationSec,
@@ -1959,8 +1981,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
           trigger === 'scheduled'
             ? 'Échec collecte automatique'
             : trigger === 'snapshot'
-            ? 'Échec import snapshot'
-            : 'Échec collecte manuelle',
+              ? 'Échec import snapshot'
+              : 'Échec collecte manuelle',
         detail: msg,
         snapshotId: meta?.snapshotId || null,
         durationSec,
@@ -2445,8 +2467,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       const inlineImages =
         typeof (this.gcsService as any)?.fetchVisionInlineImages === 'function'
           ? await this.gcsService
-              .fetchVisionInlineImages(post.photoUrls, 4)
-              .catch(() => [])
+            .fetchVisionInlineImages(post.photoUrls, 4)
+            .catch(() => [])
           : [];
       const geminiRes = await this.geminiService.parsePost({
         content: post.content,
@@ -2513,9 +2535,9 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       [gcsUpload, gcsAvatarUrl] = await Promise.all([
         hasVisionUploadOpts
           ? this.gcsService.reuploadFbImages(post.photoUrls, post.canonicalPostId, {
-              redactions: parsedResult.imageContactRedactions,
-              recommendedCoverIndex: parsedResult.recommendedCoverIndex,
-            })
+            redactions: parsedResult.imageContactRedactions,
+            recommendedCoverIndex: parsedResult.recommendedCoverIndex,
+          })
           : this.gcsService.reuploadFbImages(post.photoUrls, post.canonicalPostId),
         this.gcsService.reuploadFbAvatar(
           post.authorAvatar,
@@ -2556,7 +2578,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         visualCondition: parsedResult.visualCondition || null,
         hasExplicitPrice: Boolean(
           (parsedResult.type === 'sale' && (parsedResult.priceAriary || 0) > 0) ||
-            (parsedResult.type !== 'sale' && (parsedResult.rentAriary || 0) > 0),
+          (parsedResult.type !== 'sale' && (parsedResult.rentAriary || 0) > 0),
         ),
         hasMatchedCity: Boolean(cityMatch.bestMatch?._id),
         hasCoords: Boolean(cityMatch.resolvedCoords || cityMatch.bestMatch?.coords),
@@ -3167,8 +3189,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     const hasCity = Boolean(candidateLike.matchedCityId);
     const hasPhone = Boolean(
       (ex.phone1 && String(ex.phone1).trim()) ||
-        (ex.phone2 && String(ex.phone2).trim()) ||
-        (ex.phone3 && String(ex.phone3).trim()),
+      (ex.phone2 && String(ex.phone2).trim()) ||
+      (ex.phone3 && String(ex.phone3).trim()),
     );
     const hasImage =
       Array.isArray(candidateLike.gcsImages) && candidateLike.gcsImages.length > 0;
@@ -3211,7 +3233,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     const scoreOk = qualityScore >= minScore;
     const topCityScore =
       Array.isArray(candidateLike.cityCandidates) &&
-      candidateLike.cityCandidates.length > 0
+        candidateLike.cityCandidates.length > 0
         ? Number(candidateLike.cityCandidates[0]?.score || 0)
         : 0;
     const locationReliable =
@@ -3265,8 +3287,8 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     const hasCity = Boolean(candidateLike.matchedCityId);
     const hasPhone = Boolean(
       (ex.phone1 && String(ex.phone1).trim()) ||
-        (ex.phone2 && String(ex.phone2).trim()) ||
-        (ex.phone3 && String(ex.phone3).trim()),
+      (ex.phone2 && String(ex.phone2).trim()) ||
+      (ex.phone3 && String(ex.phone3).trim()),
     );
     const hasImage =
       Array.isArray(candidateLike.gcsImages) && candidateLike.gcsImages.length > 0;
@@ -3506,23 +3528,23 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         Number(hydratedEx.qualityScore) > 0
           ? Math.round(Number(hydratedEx.qualityScore))
           : computePropertyQualityScore({
-              photoCount: Array.isArray(item.gcsImages) ? item.gcsImages.length : 0,
-              visualCondition: hydratedEx.visualCondition || null,
-              hasExplicitPrice: Boolean(
-                (hydratedEx.type === 'sale' && (hydratedEx.price || 0) > 0) ||
-                  (hydratedEx.type !== 'sale' && (hydratedEx.rent || 0) > 0),
-              ),
-              hasMatchedCity: Boolean(item.matchedCityId),
-              hasCoords: Boolean(item.resolvedCoords),
-              hasPhones: Boolean(hydratedEx.phone1 || hydratedEx.phone2 || hydratedEx.phone3),
-              rooms: hydratedEx.rooms,
-              livingRoom: hydratedEx.livingRoom,
-              area: hydratedEx.area,
-              estimatedArea: hydratedEx.estimatedArea,
-              descriptionLength: (hydratedEx.description || '').length,
-              features: mergedFeatures,
-              publishedAt: item.datePosted,
-            });
+            photoCount: Array.isArray(item.gcsImages) ? item.gcsImages.length : 0,
+            visualCondition: hydratedEx.visualCondition || null,
+            hasExplicitPrice: Boolean(
+              (hydratedEx.type === 'sale' && (hydratedEx.price || 0) > 0) ||
+              (hydratedEx.type !== 'sale' && (hydratedEx.rent || 0) > 0),
+            ),
+            hasMatchedCity: Boolean(item.matchedCityId),
+            hasCoords: Boolean(item.resolvedCoords),
+            hasPhones: Boolean(hydratedEx.phone1 || hydratedEx.phone2 || hydratedEx.phone3),
+            rooms: hydratedEx.rooms,
+            livingRoom: hydratedEx.livingRoom,
+            area: hydratedEx.area,
+            estimatedArea: hydratedEx.estimatedArea,
+            descriptionLength: (hydratedEx.description || '').length,
+            features: mergedFeatures,
+            publishedAt: item.datePosted,
+          });
 
       const baseMissing = this.computeMissingFields({
         type: hydratedEx.type,
@@ -3849,7 +3871,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       visualCondition: extracted.visualCondition || null,
       hasExplicitPrice: Boolean(
         (extracted.type === 'sale' && (extracted.price || 0) > 0) ||
-          (extracted.type !== 'sale' && (extracted.rent || 0) > 0),
+        (extracted.type !== 'sale' && (extracted.rent || 0) > 0),
       ),
       hasMatchedCity: Boolean(candidate.matchedCityId),
       hasCoords: Boolean(candidate.resolvedCoords),
@@ -4091,7 +4113,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       visualCondition: extracted.visualCondition || null,
       hasExplicitPrice: Boolean(
         (extracted.type === 'sale' && (extracted.price || 0) > 0) ||
-          (extracted.type !== 'sale' && (extracted.rent || 0) > 0),
+        (extracted.type !== 'sale' && (extracted.rent || 0) > 0),
       ),
       hasMatchedCity: Boolean(candidate.matchedCityId),
       hasCoords: Boolean(candidate.resolvedCoords),
@@ -4366,9 +4388,9 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
 
     const normalizedAuthorName =
       candidate.authorName &&
-      candidate.authorName.trim() &&
-      candidate.authorName.trim().toLowerCase() !== 'facebook' &&
-      candidate.authorName.trim().toLowerCase() !== 'facebook user'
+        candidate.authorName.trim() &&
+        candidate.authorName.trim().toLowerCase() !== 'facebook' &&
+        candidate.authorName.trim().toLowerCase() !== 'facebook user'
         ? candidate.authorName.trim()
         : 'Membre TranoGasy';
 
@@ -4416,15 +4438,15 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
 
     const cityCoords =
       cityDoc.coords &&
-      typeof cityDoc.coords.lat === 'number' &&
-      typeof cityDoc.coords.lng === 'number'
+        typeof cityDoc.coords.lat === 'number' &&
+        typeof cityDoc.coords.lng === 'number'
         ? cityDoc.coords
         : null;
     const resolvedCoords =
       !candidate.manualCityOverride &&
-      candidate.resolvedCoords &&
-      typeof candidate.resolvedCoords.lat === 'number' &&
-      typeof candidate.resolvedCoords.lng === 'number'
+        candidate.resolvedCoords &&
+        typeof candidate.resolvedCoords.lat === 'number' &&
+        typeof candidate.resolvedCoords.lng === 'number'
         ? candidate.resolvedCoords
         : null;
     const listingCoords =
@@ -4440,13 +4462,13 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       houseType: normalizeHouseType(ex.houseType) || 'maison',
       ...(ex.type === 'sale'
         ? {
-            price: hasExplicitAmount ? Math.round(amount) : null,
-            estimatedPrice: resolvedEstimatedAmount,
-          }
+          price: hasExplicitAmount ? Math.round(amount) : null,
+          estimatedPrice: resolvedEstimatedAmount,
+        }
         : {
-            rent: hasExplicitAmount ? Math.round(amount) : null,
-            estimatedRent: resolvedEstimatedAmount,
-          }),
+          rent: hasExplicitAmount ? Math.round(amount) : null,
+          estimatedRent: resolvedEstimatedAmount,
+        }),
       isPriceEstimated: !hasExplicitAmount,
       estimatedPriceMin:
         Number(ex.estimatedPriceMin) > 0
@@ -4463,22 +4485,22 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         Number(ex.qualityScore) > 0
           ? Math.round(Number(ex.qualityScore))
           : computePropertyQualityScore({
-              photoCount: Array.isArray(candidate.gcsImages)
-                ? candidate.gcsImages.length
-                : 0,
-              visualCondition: ex.visualCondition || null,
-              hasExplicitPrice: hasExplicitAmount,
-              hasMatchedCity: true,
-              hasCoords: Boolean(listingCoords),
-              hasPhones: Boolean(ex.phone1 || ex.phone2 || ex.phone3),
-              rooms: ex.rooms,
-              livingRoom: ex.livingRoom,
-              area: ex.area,
-              estimatedArea: ex.estimatedArea,
-              descriptionLength: String(ex.description || candidate.rawContent || '').length,
-              features: ex.features,
-              publishedAt: fbCreatedAt,
-            }),
+            photoCount: Array.isArray(candidate.gcsImages)
+              ? candidate.gcsImages.length
+              : 0,
+            visualCondition: ex.visualCondition || null,
+            hasExplicitPrice: hasExplicitAmount,
+            hasMatchedCity: true,
+            hasCoords: Boolean(listingCoords),
+            hasPhones: Boolean(ex.phone1 || ex.phone2 || ex.phone3),
+            rooms: ex.rooms,
+            livingRoom: ex.livingRoom,
+            area: ex.area,
+            estimatedArea: ex.estimatedArea,
+            descriptionLength: String(ex.description || candidate.rawContent || '').length,
+            features: ex.features,
+            publishedAt: fbCreatedAt,
+          }),
       contactAccessLocked: true,
       rooms: Math.max(0, Number(ex.rooms ?? 0)),
       livingRoom: Math.max(0, Number(ex.livingRoom ?? 0)),
@@ -4490,15 +4512,15 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         typeof ex.estimatedArea === 'number' && ex.estimatedArea > 0
           ? Math.round(ex.estimatedArea)
           : estimatePropertyArea({
-              houseType: ex.houseType,
-              rooms: ex.rooms,
-              livingRoom: ex.livingRoom,
-              kitchen: ex.kitchen,
-              toilet: ex.toilet,
-              bathrooms: ex.bathrooms,
-              area: ex.area,
-              features: ex.features,
-            }),
+            houseType: ex.houseType,
+            rooms: ex.rooms,
+            livingRoom: ex.livingRoom,
+            kitchen: ex.kitchen,
+            toilet: ex.toilet,
+            bathrooms: ex.bathrooms,
+            area: ex.area,
+            features: ex.features,
+          }),
       visitFee:
         ex.visitFee !== undefined && ex.visitFee !== null ? Math.round(Number(ex.visitFee)) : null,
       cautionPercent:
@@ -5291,6 +5313,459 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       rejected: true,
       id: String(candidate._id),
       deletedGcsImages: deletedImages,
+    };
+  }
+
+  /**
+   * Permanently deletes pending waitlist candidates older than `ttlDays` (default 7 days)
+   * along with their uploaded GCS photos to reclaim storage and database space.
+   */
+  async purgeExpiredPendingCandidates(ttlDays = PENDING_CANDIDATE_TTL_DAYS) {
+    if (this.isExpiredPurgeInProgress) {
+      return {
+        skipped: true,
+        deletedCandidates: 0,
+        deletedGcsImages: 0,
+        ttlDays,
+        cutoffIso: new Date(
+          Date.now() - ttlDays * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      };
+    }
+
+    this.isExpiredPurgeInProgress = true;
+    const safeDays = Math.max(1, Math.floor(ttlDays || PENDING_CANDIDATE_TTL_DAYS));
+    const cutoff = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
+    let totalDeletedCandidates = 0;
+    let totalDeletedGcsImages = 0;
+
+    try {
+      const BATCH_SIZE = 200;
+      while (true) {
+        const expiredBatch = await this.candidateModel
+          .find({
+            status: 'pending',
+            created_at: { $lt: cutoff },
+          })
+          .select({ _id: 1, gcsImages: 1 })
+          .limit(BATCH_SIZE)
+          .lean();
+
+        if (!expiredBatch.length) break;
+
+        const allUrls: string[] = [];
+        const ids: any[] = [];
+        for (const item of expiredBatch) {
+          ids.push(item._id);
+          if (Array.isArray(item.gcsImages) && item.gcsImages.length > 0) {
+            for (const url of item.gcsImages) {
+              if (typeof url === 'string' && url.trim()) {
+                allUrls.push(url);
+              }
+            }
+          }
+        }
+
+        if (allUrls.length > 0) {
+          try {
+            const deletedImgs = await this.gcsService.deleteGcsUrls(allUrls);
+            totalDeletedGcsImages += deletedImgs;
+          } catch (err) {
+            this.logger.warn(
+              `GCS cleanup warning during expired purge: ${(err as Error).message}`,
+            );
+          }
+        }
+
+        const res = await this.candidateModel.deleteMany({
+          _id: { $in: ids },
+          status: 'pending',
+        });
+        totalDeletedCandidates += res.deletedCount || 0;
+
+        if (expiredBatch.length < BATCH_SIZE) break;
+      }
+
+      this.lastExpiredPurgeMs = Date.now();
+      if (totalDeletedCandidates > 0) {
+        this.logger.log(
+          `Purged ${totalDeletedCandidates} expired pending candidate(s) (>${safeDays}d) and ${totalDeletedGcsImages} GCS photo(s).`,
+        );
+      }
+
+      return {
+        deletedCandidates: totalDeletedCandidates,
+        deletedGcsImages: totalDeletedGcsImages,
+        ttlDays: safeDays,
+        cutoffIso: cutoff.toISOString(),
+      };
+    } finally {
+      this.isExpiredPurgeInProgress = false;
+    }
+  }
+
+  async getAnalytics(daysInput = 14) {
+    const days = Math.max(7, Math.min(30, Number.isFinite(daysInput) ? Math.floor(daysInput) : 14));
+    const now = new Date();
+    const tanaOffsetMs = 3 * 60 * 60 * 1000;
+    const nowTana = new Date(now.getTime() + tanaOffsetMs);
+
+    // Start of (days - 1) days ago in Tana UTC+3
+    const startTanaDay = new Date(
+      Date.UTC(
+        nowTana.getUTCFullYear(),
+        nowTana.getUTCMonth(),
+        nowTana.getUTCDate() - (days - 1),
+        0,
+        0,
+        0,
+        0,
+      ),
+    );
+    const startUtc = new Date(startTanaDay.getTime() - tanaOffsetMs);
+    const last24hUtc = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const last48hUtc = new Date(now.getTime() - 48 * 60 * 60 * 1000);
+    const last7dUtc = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+    const [
+      config,
+      groups,
+      dailyCandidateAgg,
+      dailyPropertyAgg,
+      statusAgg,
+      typeAgg,
+      originAgg,
+      last24hCount,
+      prev24hCount,
+      last7dCount,
+    ] = await Promise.all([
+      this.getConfig(),
+      this.groupModel.find().lean(),
+      this.candidateModel.aggregate([
+        { $match: { created_at: { $gte: startUtc } } },
+        {
+          $addFields: {
+            tanaDay: {
+              $dateToString: {
+                format: '%Y-%m-%d',
+                date: '$created_at',
+                timezone: '+03:00',
+              },
+            },
+          },
+        },
+        {
+          $group: {
+            _id: '$tanaDay',
+            scraped: { $sum: 1 },
+            approved: {
+              $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] },
+            },
+            autoApproved: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$status', 'approved'] },
+                      { $eq: ['$autoApproved', true] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            pending: {
+              $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] },
+            },
+            rejected: {
+              $sum: { $cond: [{ $eq: ['$status', 'rejected'] }, 1, 0] },
+            },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      this.propertyModel.aggregate([
+        { $match: { created_at: { $gte: startUtc } } },
+        {
+          $addFields: {
+            tanaDay: {
+              $dateToString: {
+                format: '%Y-%m-%d',
+                date: '$created_at',
+                timezone: '+03:00',
+              },
+            },
+          },
+        },
+        {
+          $group: {
+            _id: '$tanaDay',
+            totalPublished: { $sum: 1 },
+            scraperPublished: {
+              $sum: {
+                $cond: [{ $eq: ['$origin', 'facebook_scraper'] }, 1, 0],
+              },
+            },
+            organicPublished: {
+              $sum: {
+                $cond: [{ $ne: ['$origin', 'facebook_scraper'] }, 1, 0],
+              },
+            },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      this.candidateModel.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            pending: {
+              $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] },
+            },
+            approved: {
+              $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] },
+            },
+            autoApproved: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$status', 'approved'] },
+                      { $eq: ['$autoApproved', true] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            rejected: {
+              $sum: { $cond: [{ $eq: ['$status', 'rejected'] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+      this.candidateModel.aggregate([
+        {
+          $group: {
+            _id: '$extracted.type',
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      this.propertyModel.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            facebook_scraper: {
+              $sum: {
+                $cond: [{ $eq: ['$origin', 'facebook_scraper'] }, 1, 0],
+              },
+            },
+            user: {
+              $sum: { $cond: [{ $eq: ['$origin', 'user'] }, 1, 0] },
+            },
+            admin_manual: {
+              $sum: { $cond: [{ $eq: ['$origin', 'admin_manual'] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+      this.candidateModel.countDocuments({ created_at: { $gte: last24hUtc } }),
+      this.candidateModel.countDocuments({
+        created_at: { $gte: last48hUtc, $lt: last24hUtc },
+      }),
+      this.candidateModel.countDocuments({ created_at: { $gte: last7dUtc } }),
+    ]);
+
+    const candByDay = new Map<string, any>();
+    for (const row of dailyCandidateAgg) {
+      candByDay.set(String(row._id), row);
+    }
+    const propByDay = new Map<string, any>();
+    for (const row of dailyPropertyAgg) {
+      propByDay.set(String(row._id), row);
+    }
+
+    const shortDayFormatter = new Intl.DateTimeFormat('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      timeZone: 'UTC',
+    });
+    const weekdayFormatter = new Intl.DateTimeFormat('fr-FR', {
+      weekday: 'short',
+      timeZone: 'UTC',
+    });
+
+    const dailySeries = [];
+    for (let i = 0; i < days; i++) {
+      const d = new Date(startTanaDay.getTime() + i * 24 * 60 * 60 * 1000);
+      const isoKey = d.toISOString().slice(0, 10);
+      const c = candByDay.get(isoKey);
+      const p = propByDay.get(isoKey);
+      dailySeries.push({
+        date: isoKey,
+        label: shortDayFormatter.format(d).replace('.', ''),
+        weekday: weekdayFormatter.format(d).replace('.', ''),
+        scraped: c?.scraped ?? 0,
+        approved: c?.approved ?? 0,
+        autoApproved: c?.autoApproved ?? 0,
+        manualApproved: Math.max(0, (c?.approved ?? 0) - (c?.autoApproved ?? 0)),
+        pending: c?.pending ?? 0,
+        rejected: c?.rejected ?? 0,
+        totalPublished: p?.totalPublished ?? 0,
+        scraperPublished: p?.scraperPublished ?? 0,
+        organicPublished: p?.organicPublished ?? 0,
+      });
+    }
+
+    const history: FbRunHistoryEntry[] = Array.isArray(config.runHistory)
+      ? config.runHistory
+      : [];
+    const completedRuns = history.filter((r) => r.status === 'completed');
+    const recentRuns = history
+      .slice(0, 16)
+      .reverse()
+      .map((r) => {
+        const started = r.startedAt ? new Date(r.startedAt) : null;
+        const timeLabel = started
+          ? started.toLocaleTimeString('fr-FR', {
+            hour: '2-digit',
+            minute: '2-digit',
+            timeZone: 'Indian/Antananarivo',
+          })
+          : '—';
+        const durationMin = Math.max(0.1, Number(((r.durationSec || 0) / 60).toFixed(1)));
+        const postsPerMin =
+          r.durationSec > 0
+            ? Number(((r.totalRawRecords || 0) / (r.durationSec / 60)).toFixed(1))
+            : 0;
+        return {
+          id: r.id,
+          timeLabel,
+          trigger: r.trigger,
+          status: r.status,
+          durationSec: r.durationSec || 0,
+          durationMin,
+          totalRawRecords: r.totalRawRecords || 0,
+          candidatesCreated: r.candidatesCreated || 0,
+          autoApprovedCount: r.autoApprovedCount || 0,
+          duplicateSkipped: r.duplicateSkipped || 0,
+          geminiCalls: r.geminiCalls || 0,
+          postsPerMin,
+        };
+      });
+
+    const avgDurationSec =
+      completedRuns.length > 0
+        ? Math.round(
+          completedRuns.reduce((acc, r) => acc + (r.durationSec || 0), 0) /
+          completedRuns.length,
+        )
+        : 0;
+    const totalRawRecent = completedRuns.reduce(
+      (acc, r) => acc + (r.totalRawRecords || 0),
+      0,
+    );
+    const totalDurMinRecent = completedRuns.reduce(
+      (acc, r) => acc + Math.max(0.1, (r.durationSec || 0) / 60),
+      0,
+    );
+    const avgPostsPerMin =
+      totalDurMinRecent > 0
+        ? Number((totalRawRecent / totalDurMinRecent).toFixed(1))
+        : 0;
+    const avgHousesPerRun =
+      completedRuns.length > 0
+        ? Number(
+          (
+            completedRuns.reduce(
+              (acc, r) => acc + (r.candidatesCreated || 0),
+              0,
+            ) / completedRuns.length
+          ).toFixed(1),
+        )
+        : 0;
+    const runsLast24h = history.filter((r) => {
+      if (!r.startedAt) return false;
+      return new Date(r.startedAt).getTime() >= last24hUtc.getTime();
+    }).length;
+
+    const statusSummary = statusAgg[0] || {
+      total: 0,
+      pending: 0,
+      approved: 0,
+      autoApproved: 0,
+      rejected: 0,
+    };
+    const originSummary = originAgg[0] || {
+      total: 0,
+      facebook_scraper: 0,
+      user: 0,
+      admin_manual: 0,
+    };
+
+    const rentCount =
+      typeAgg.find((t: { _id?: string; count?: number }) => t._id === 'rent')
+        ?.count ?? 0;
+    const saleCount =
+      typeAgg.find((t: { _id?: string; count?: number }) => t._id === 'sale')
+        ?.count ?? 0;
+
+    const topGroups = [...groups]
+      .sort((a, b) => (b.uniqueAccepted || 0) - (a.uniqueAccepted || 0))
+      .slice(0, 6)
+      .map((g) => ({
+        groupId: g.groupId,
+        name: g.name,
+        isActive: Boolean(g.isActive),
+        uniqueAccepted: g.uniqueAccepted || 0,
+        approvedCount: g.approvedCount || 0,
+        totalFetched: g.totalFetched || 0,
+        measuredPostsPerDay: g.measuredPostsPerDay || 0,
+      }));
+
+    const todayEntry = dailySeries[dailySeries.length - 1];
+    const yesterdayEntry = dailySeries[dailySeries.length - 2];
+
+    return {
+      generatedAt: now.toISOString(),
+      days,
+      dailySeries,
+      speedMetrics: {
+        avgDurationSec,
+        avgPostsPerMin,
+        avgHousesPerRun,
+        housesToday: todayEntry?.scraped ?? 0,
+        housesYesterday: yesterdayEntry?.scraped ?? 0,
+        publishedToday: todayEntry?.totalPublished ?? 0,
+        housesLast24h: last24hCount,
+        housesPrev24h: prev24hCount,
+        housesLast7d: last7dCount,
+        avgHousesPerDay: Number((last7dCount / 7).toFixed(1)),
+        runsLast24h,
+        recentRuns,
+      },
+      breakdown: {
+        totalCandidates: statusSummary.total,
+        pending: statusSummary.pending,
+        approved: statusSummary.approved,
+        autoApproved: statusSummary.autoApproved,
+        manualApproved: Math.max(
+          0,
+          statusSummary.approved - statusSummary.autoApproved,
+        ),
+        rejected: statusSummary.rejected,
+        rentCount,
+        saleCount,
+        totalProperties: originSummary.total,
+        scraperProperties: originSummary.facebook_scraper,
+        organicProperties: originSummary.user + originSummary.admin_manual,
+      },
+      topGroups,
     };
   }
 }

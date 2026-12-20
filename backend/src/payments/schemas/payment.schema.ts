@@ -85,8 +85,26 @@ export class Payment {
   @Prop({ default: null })
   failureReason?: string;
 
+  @Prop({
+    type: String,
+    enum: ['pending', 'approved', 'rejected'],
+    default: null,
+    index: true,
+  })
+  adminActivationStatus?: 'pending' | 'approved' | 'rejected' | null;
+
+  @Prop({ type: Date, default: null })
+  adminActivatedAt?: Date | null;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', default: null })
+  adminActivatedBy?: Types.ObjectId | null;
+
+  @Prop({ type: String, default: null })
+  adminNote?: string | null;
+
   @Prop({ default: Date.now })
   created_at: Date;
 }
 
 export const PaymentSchema = SchemaFactory.createForClass(Payment);
+PaymentSchema.index({ category: 1, status: 1, adminActivationStatus: 1, created_at: -1 });

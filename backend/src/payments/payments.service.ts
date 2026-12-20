@@ -779,7 +779,9 @@ export class PaymentsService {
 
     if (isAssistance) {
       claimed.assistanceExpiresAt = expiresAt;
+      claimed.adminActivationStatus = 'pending';
       payment.assistanceExpiresAt = expiresAt;
+      payment.adminActivationStatus = 'pending';
     } else {
       claimed.subscriptionExpiresAt = expiresAt;
       payment.subscriptionExpiresAt = expiresAt;
@@ -1108,6 +1110,478 @@ export class PaymentsService {
       assistancePlanLabel,
       hasAllContactsUnlocked: Boolean(user.hasAllContactsUnlocked),
       payments,
+    };
+  }
+
+  private resolveAssistancePlanLabel(payment: {
+    assistancePlanId?: string;
+    assistanceDurationHours?: number;
+  }): string {
+    if (
+      payment.assistancePlanId &&
+      AGENCY_ASSISTANCE_PLANS[payment.assistancePlanId as AssistancePlanId]
+    ) {
+      return AGENCY_ASSISTANCE_PLANS[
+        payment.assistancePlanId as AssistancePlanId
+      ].label;
+    }
+    const hours = Number(payment.assistanceDurationHours) || 24;
+    if (hours === 24) return '24 heures';
+    if (hours === 72) return '3 jours';
+    if (hours === 168) return '1 semaine';
+    return `${hours}h`;
+  }
+
+  private getPendingActivationQuery() {
+    return {
+      category: 'agency_assistance',
+      status: 'confirmed',
+      adminActivationStatus: { $nin: ['approved', 'rejected'] },
+    };
+  }
+
+  async getAdminIosPendingCount(): Promise<{ pendingActivationCount: number }> {
+    const pendingActivationCount = await this.paymentModel
+      .countDocuments(this.getPendingActivationQuery())
+      .exec();
+    return { pendingActivationCount };
+  }
+
+  async listAdminIosSubscriptions(params?: {
+    filter?: 'pending_activation' | 'approved' | 'rejected' | 'unpaid' | 'all';
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const filter = params?.filter || 'pending_activation';
+    const page = Math.max(1, Number(params?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(params?.limit) || 25));
+    const skip = (page - 1) * limit;
+    const search = (params?.search || '').trim();
+
+    const baseQuery: Record<string, any> = {
+      category: 'agency_assistance',
+    };
+
+    if (filter === 'pending_activation') {
+      baseQuery.status = 'confirmed';
+      baseQuery.adminActivationStatus = { $nin: ['approved', 'rejected'] };
+    } else if (filter === 'approved') {
+      baseQuery.status = 'confirmed';
+      baseQuery.adminActivationStatus = 'approved';
+    } else if (filter === 'rejected') {
+      baseQuery.adminActivationStatus = 'rejected';
+    } else if (filter === 'unpaid') {
+      baseQuery.status = { $in: ['pending', 'failed', 'refused'] };
+    }
+
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      const matchingUsers = await this.userModel
+        .find({
+          $or: [{ username: regex }, { phone: regex }, { email: regex }],
+        })
+        .select('_id')
+        .limit(100)
+        .lean()
+        .exec();
+      const matchingUserIds = matchingUsers.map((u) => u._id);
+
+      baseQuery.$or = [
+        { ref: regex },
+        { phoneNumber: regex },
+        ...(matchingUserIds.length > 0
+          ? [{ user: { $in: matchingUserIds } }]
+          : []),
+      ];
+    }
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const [
+      items,
+      total,
+      pendingActivationCount,
+      approvedCount,
+      rejectedCount,
+      unpaidCount,
+      approvedTodayCount,
+      revenueAgg,
+    ] = await Promise.all([
+      this.paymentModel
+        .find(baseQuery)
+        .sort({ created_at: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate(
+          'user',
+          '_id username email phone avatar subscriptionExpiresAt subscriptionPlanLabel assistanceExpiresAt assistancePlanLabel hasAllContactsUnlocked',
+        )
+        .populate('adminActivatedBy', '_id username email')
+        .lean()
+        .exec(),
+      this.paymentModel.countDocuments(baseQuery).exec(),
+      this.paymentModel
+        .countDocuments(this.getPendingActivationQuery())
+        .exec(),
+      this.paymentModel
+        .countDocuments({
+          category: 'agency_assistance',
+          status: 'confirmed',
+          adminActivationStatus: 'approved',
+        })
+        .exec(),
+      this.paymentModel
+        .countDocuments({
+          category: 'agency_assistance',
+          adminActivationStatus: 'rejected',
+        })
+        .exec(),
+      this.paymentModel
+        .countDocuments({
+          category: 'agency_assistance',
+          status: { $in: ['pending', 'failed', 'refused'] },
+        })
+        .exec(),
+      this.paymentModel
+        .countDocuments({
+          category: 'agency_assistance',
+          adminActivationStatus: 'approved',
+          adminActivatedAt: { $gte: startOfToday },
+        })
+        .exec(),
+      this.paymentModel
+        .aggregate([
+          {
+            $match: {
+              category: 'agency_assistance',
+              status: 'confirmed',
+            },
+          },
+          {
+            $group: {
+              _id: null,
+              totalRevenue: { $sum: '$amount' },
+            },
+          },
+        ])
+        .exec(),
+    ]);
+
+    const normalizedItems = items.map((item: any) => ({
+      ...item,
+      planLabel: this.resolveAssistancePlanLabel(item),
+      effectiveAdminStatus:
+        item.status !== 'confirmed'
+          ? 'unpaid'
+          : item.adminActivationStatus === 'approved'
+            ? 'approved'
+            : item.adminActivationStatus === 'rejected'
+              ? 'rejected'
+              : 'pending',
+    }));
+
+    return {
+      items: normalizedItems,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      stats: {
+        pendingActivationCount,
+        approvedCount,
+        rejectedCount,
+        unpaidCount,
+        approvedTodayCount,
+        totalConfirmedRevenueMga: revenueAgg?.[0]?.totalRevenue || 0,
+      },
+    };
+  }
+
+  async approveIosAssistancePayment(
+    paymentId: string,
+    adminUserId: string,
+    options?: { durationHours?: number; note?: string },
+  ): Promise<{
+    success: boolean;
+    payment: Record<string, any> | null;
+    user: Record<string, any> | null;
+    subscriptionExpiresAt: Date;
+    subscriptionPlanLabel: string;
+  }> {
+    if (!Types.ObjectId.isValid(paymentId)) {
+      throw new BadRequestException('Identifiant de paiement invalide.');
+    }
+
+    const existing = await this.paymentModel.findById(paymentId).exec();
+    if (!existing) {
+      throw new NotFoundException('Paiement introuvable.');
+    }
+    if (existing.category !== 'agency_assistance') {
+      throw new BadRequestException(
+        'Ce paiement ne correspond pas à une demande iOS (agency_assistance).',
+      );
+    }
+    if (existing.status !== 'confirmed') {
+      throw new BadRequestException(
+        'Impossible d’activer cet accès : le paiement Papi n’est pas encore confirmé.',
+      );
+    }
+    if (existing.adminActivationStatus === 'approved') {
+      throw new BadRequestException(
+        'Cet abonnement iOS a déjà été activé par un administrateur.',
+      );
+    }
+
+    const adminObjectId = Types.ObjectId.isValid(adminUserId)
+      ? new Types.ObjectId(adminUserId)
+      : null;
+    const now = new Date();
+    const note = options?.note?.trim() || null;
+
+    const claimed = await this.paymentModel
+      .findOneAndUpdate(
+        {
+          _id: existing._id,
+          status: 'confirmed',
+          adminActivationStatus: { $ne: 'approved' },
+        },
+        {
+          $set: {
+            adminActivationStatus: 'approved',
+            adminActivatedAt: now,
+            adminActivatedBy: adminObjectId,
+            confirmedBy: adminObjectId,
+            adminNote: note,
+          },
+        },
+        { new: true },
+      )
+      .exec();
+
+    if (!claimed) {
+      throw new BadRequestException(
+        'Cet abonnement iOS a déjà été activé simultanément.',
+      );
+    }
+
+    const durationHours =
+      options?.durationHours && Number(options.durationHours) > 0
+        ? Number(options.durationHours)
+        : Number(claimed.assistanceDurationHours) || 24;
+
+    const planLabel =
+      options?.durationHours &&
+      Number(options.durationHours) !== Number(claimed.assistanceDurationHours)
+        ? `${durationHours}h`
+        : this.resolveAssistancePlanLabel(claimed);
+
+    const existingUser = await this.userModel
+      .findById(claimed.user)
+      .select('subscriptionExpiresAt username phone email')
+      .lean()
+      .exec();
+
+    if (!existingUser) {
+      throw new NotFoundException('Utilisateur associé au paiement introuvable.');
+    }
+
+    const nowMs = now.getTime();
+    const currentExpiryMs = existingUser.subscriptionExpiresAt
+      ? new Date(existingUser.subscriptionExpiresAt).getTime()
+      : 0;
+    const baseTimeMs = currentExpiryMs > nowMs ? currentExpiryMs : nowMs;
+    const expiresAt = new Date(baseTimeMs + durationHours * 3600 * 1000);
+
+    claimed.subscriptionExpiresAt = expiresAt;
+    claimed.subscriptionDurationHours = durationHours;
+    await claimed.save();
+
+    const updatedUser = await this.userModel
+      .findByIdAndUpdate(
+        claimed.user,
+        {
+          $set: {
+            subscriptionExpiresAt: expiresAt,
+            subscriptionPlanLabel: planLabel,
+          },
+        },
+        { new: true },
+      )
+      .select(
+        '_id username email phone avatar subscriptionExpiresAt subscriptionPlanLabel assistanceExpiresAt assistancePlanLabel hasAllContactsUnlocked',
+      )
+      .lean()
+      .exec();
+
+    this.logger.log(
+      `Admin ${adminUserId} approved iOS payment ${claimed.ref} for user ${claimed.user}. Unlocked contacts until ${expiresAt.toISOString()} (${planLabel}).`,
+    );
+
+    try {
+      await this.notificationsService.createAndSend({
+        userId: claimed.user.toString(),
+        title: '✅ Accès contacts activé !',
+        body: `Votre accès TranoGasy (${planLabel}) a été validé par notre équipe. Vous pouvez maintenant voir tous les numéros.`,
+        data: {
+          url: '/pricing',
+          type: 'subscription_activated',
+          ref: claimed.ref,
+        },
+      });
+    } catch (notifErr: any) {
+      this.logger.warn(
+        `Could not dispatch admin activation push notification: ${notifErr.message}`,
+      );
+    }
+
+    const populatedPayment = await this.paymentModel
+      .findById(claimed._id)
+      .populate(
+        'user',
+        '_id username email phone avatar subscriptionExpiresAt subscriptionPlanLabel assistanceExpiresAt assistancePlanLabel hasAllContactsUnlocked',
+      )
+      .populate('adminActivatedBy', '_id username email')
+      .lean()
+      .exec();
+
+    return {
+      success: true,
+      payment: populatedPayment
+        ? {
+            ...populatedPayment,
+            planLabel,
+            effectiveAdminStatus: 'approved',
+          }
+        : null,
+      user: updatedUser,
+      subscriptionExpiresAt: expiresAt,
+      subscriptionPlanLabel: planLabel,
+    };
+  }
+
+  async rejectIosAssistancePayment(
+    paymentId: string,
+    adminUserId: string,
+    options?: { note?: string },
+  ): Promise<{
+    success: boolean;
+    payment: Record<string, any> | null;
+  }> {
+    if (!Types.ObjectId.isValid(paymentId)) {
+      throw new BadRequestException('Identifiant de paiement invalide.');
+    }
+
+    const existing = await this.paymentModel.findById(paymentId).exec();
+    if (!existing) {
+      throw new NotFoundException('Paiement introuvable.');
+    }
+    if (existing.category !== 'agency_assistance') {
+      throw new BadRequestException(
+        'Ce paiement ne correspond pas à une demande iOS.',
+      );
+    }
+    if (existing.adminActivationStatus === 'approved') {
+      throw new BadRequestException(
+        'Cet abonnement est déjà activé. Utilisez l’action Révoquer si nécessaire.',
+      );
+    }
+
+    const adminObjectId = Types.ObjectId.isValid(adminUserId)
+      ? new Types.ObjectId(adminUserId)
+      : null;
+
+    existing.adminActivationStatus = 'rejected';
+    existing.adminActivatedAt = new Date();
+    existing.adminActivatedBy = adminObjectId;
+    existing.adminNote = options?.note?.trim() || null;
+    await existing.save();
+
+    const populatedPayment = await this.paymentModel
+      .findById(existing._id)
+      .populate(
+        'user',
+        '_id username email phone avatar subscriptionExpiresAt subscriptionPlanLabel assistanceExpiresAt assistancePlanLabel hasAllContactsUnlocked',
+      )
+      .populate('adminActivatedBy', '_id username email')
+      .lean()
+      .exec();
+
+    return {
+      success: true,
+      payment: populatedPayment
+        ? {
+            ...populatedPayment,
+            planLabel: this.resolveAssistancePlanLabel(populatedPayment),
+            effectiveAdminStatus: 'rejected',
+          }
+        : null,
+    };
+  }
+
+  async revokeIosUserAccess(
+    paymentId: string,
+    adminUserId: string,
+    options?: { note?: string },
+  ): Promise<{
+    success: boolean;
+    payment: Record<string, any> | null;
+  }> {
+    if (!Types.ObjectId.isValid(paymentId)) {
+      throw new BadRequestException('Identifiant de paiement invalide.');
+    }
+
+    const existing = await this.paymentModel.findById(paymentId).exec();
+    if (!existing) {
+      throw new NotFoundException('Paiement introuvable.');
+    }
+    if (existing.category !== 'agency_assistance') {
+      throw new BadRequestException(
+        'Ce paiement ne correspond pas à une demande iOS.',
+      );
+    }
+
+    const adminObjectId = Types.ObjectId.isValid(adminUserId)
+      ? new Types.ObjectId(adminUserId)
+      : null;
+
+    existing.adminActivationStatus = 'rejected';
+    existing.adminActivatedAt = new Date();
+    existing.adminActivatedBy = adminObjectId;
+    existing.adminNote =
+      options?.note?.trim() || 'Accès révoqué par un administrateur';
+    await existing.save();
+
+    await this.userModel
+      .findByIdAndUpdate(existing.user, {
+        $set: {
+          subscriptionExpiresAt: null,
+          subscriptionPlanLabel: null,
+        },
+      })
+      .exec();
+
+    const populatedPayment = await this.paymentModel
+      .findById(existing._id)
+      .populate(
+        'user',
+        '_id username email phone avatar subscriptionExpiresAt subscriptionPlanLabel assistanceExpiresAt assistancePlanLabel hasAllContactsUnlocked',
+      )
+      .populate('adminActivatedBy', '_id username email')
+      .lean()
+      .exec();
+
+    return {
+      success: true,
+      payment: populatedPayment
+        ? {
+            ...populatedPayment,
+            planLabel: this.resolveAssistancePlanLabel(populatedPayment),
+            effectiveAdminStatus: 'rejected',
+          }
+        : null,
     };
   }
 }
