@@ -2800,7 +2800,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         const errGid = extractGroupIdFromUrl(
           raw.input?.url || raw.group_url || raw.url || '',
         );
-        if (/posts?\s*not\s*found|no\s+(?:new\s+)?posts?/i.test(errText)) {
+        if (/\bposts?\b.{0,60}\bnot\s+found\b|\bno\s+(?:new\s+)?posts?\b/i.test(errText)) {
           benignEmptyCount++;
           if (errGid) {
             emptyGroupIds.add(errGid);

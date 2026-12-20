@@ -1594,6 +1594,10 @@ describe('FbIngestionService background job tracking & recovery', () => {
           input: { url: 'https://www.facebook.com/groups/1728248407406286/' },
         },
         {
+          error: 'Posts for the specified period were not found',
+          input: { url: 'https://www.facebook.com/groups/3582828038536014/' },
+        },
+        {
           post_id: 'p_vid',
           group_id: 'g_active',
           group_name: 'Groupe Actif',
@@ -1610,6 +1614,12 @@ describe('FbIngestionService background job tracking & recovery', () => {
     expect(summary.videoOnlySkipped).toBe(1);
     expect(groupUpdateOne).toHaveBeenCalledWith(
       { groupId: '1728248407406286' },
+      expect.objectContaining({
+        $set: expect.objectContaining({ lastRunFetchedCount: 0, lastRunCapturedAll: true }),
+      }),
+    );
+    expect(groupUpdateOne).toHaveBeenCalledWith(
+      { groupId: '3582828038536014' },
       expect.objectContaining({
         $set: expect.objectContaining({ lastRunFetchedCount: 0, lastRunCapturedAll: true }),
       }),
