@@ -7,6 +7,7 @@ import {
   Download,
   Loader2,
   Moon,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Zap,
@@ -62,6 +63,7 @@ export default function SettingsPage({
   const autoApproveEnabled = config.autoApproveEnabled ?? true;
   const allowEstimatedPrice = config.autoApproveAllowEstimatedPrice ?? true;
   const minScore = config.autoApproveMinQualityScore ?? 75;
+  const smartRotationEnabled = config.smartRotationEnabled ?? false;
 
   return (
     <div>
@@ -164,6 +166,51 @@ export default function SettingsPage({
                   Économise environ 33% de crédits en évitant de collecter la nuit.
                 </p>
               </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    smartRotationEnabled
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-amber-500 text-white'
+                  }`}
+                >
+                  <RefreshCw size={16} />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      Rotation intelligente des groupes
+                    </p>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                        smartRotationEnabled
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {smartRotationEnabled ? 'Économie de crédits' : 'Pleine vitesse'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                    {smartRotationEnabled
+                      ? 'Collecte un sous-ensemble rotatif (~5 groupes) par cycle pour économiser ~45–55% de crédits Bright Data.'
+                      : 'Désactivée : collecte tous les groupes actifs à chaque cycle pour une couverture maximale.'}
+                  </p>
+                </div>
+              </div>
+              <AsyncToggleSwitch
+                checked={smartRotationEnabled}
+                size="sm"
+                label="Activer la rotation intelligente des groupes pour économiser des crédits"
+                onToggle={() =>
+                  onUpdateConfig({
+                    smartRotationEnabled: !smartRotationEnabled,
+                  })
+                }
+              />
             </div>
           </motion.section>
 
@@ -387,6 +434,19 @@ export default function SettingsPage({
                   {config.onlyActiveHours
                     ? `${config.activeHourStart}h – ${config.activeHourEnd}h`
                     : 'Désactivé (24h/24)'}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between py-2 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500 font-semibold">Rotation intelligente</span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full font-black text-[10px] ${
+                    smartRotationEnabled
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {smartRotationEnabled ? 'Économie (~5 grp)' : 'Pleine vitesse'}
                 </span>
               </div>
 

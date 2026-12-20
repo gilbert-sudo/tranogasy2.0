@@ -1722,4 +1722,70 @@ describe('FbIngestionService background job tracking & recovery', () => {
       ),
     ).toBe(5);
   });
+
+  it('respects smartRotationEnabled toggle in config (off = all active groups, on = rotated subset)', async () => {
+    const groups = Array.from({ length: 9 }, (_, i) => ({
+      groupId: `g${i + 1}`,
+      name: `Group ${i + 1}`,
+      url: `https://www.facebook.com/groups/g${i + 1}/`,
+      isActive: true,
+      scrapeLimitPer30Min: 5,
+      uniqueAccepted: 100,
+      duplicateSkipped: 50,
+      lastRunAt: new Date(Date.now() - 10 * 60_000),
+      recentPostIds: [],
+    }));
+    const { configModel, getStoredConfig } = createHarness({
+      pollIntervalMinutes: 30,
+      smartRotationEnabled: false,
+    });
+    configModel.findOneAndUpdate = jest.fn(async (_filter: any, update: any) => {
+      if (update?.$set) {
+        Object.assign(getStoredConfig(), update.$set);
+      }
+      return getStoredConfig();
+    });
+    const groupModel: any = {
+      countDocuments: jest.fn().mockResolvedValue(9),
+      find: jest.fn(() => createChainableQuery(groups)),
+    };
+    const brightDataService: any = {
+      triggerCollection: jest.fn().mockResolvedValue('sd_rot_test'),
+      waitForSnapshot: jest.fn().mockResolvedValue(undefined),
+      downloadSnapshot: jest.fn().mockResolvedValue([]),
+    };
+    const service = new FbIngestionService(
+      configModel,
+      groupModel,
+      { findOne: jest.fn().mockResolvedValue(null), create: jest.fn() } as any,
+      { find: jest.fn(() => createChainableQuery([])) } as any,
+      { find: jest.fn(() => createChainableQuery([])) } as any,
+      { findById: jest.fn() } as any,
+      { findOne: jest.fn().mockResolvedValue({ role: 'admin' }) } as any,
+      { create: jest.fn() } as any,
+      brightDataService,
+      {} as any,
+      {} as any,
+      {
+        isPermanentGcsUrl: jest.fn().mockReturnValue(true),
+        reuploadFbAvatar: jest.fn().mockResolvedValue(null),
+      } as any,
+      { get: jest.fn().mockReturnValue(undefined) } as any,
+    );
+
+    // 1. Default OFF -> full speed: runs all 9 groups (split into batches of 7 + 2)
+    await (service as any).runActiveGroupsInternal(undefined, 30 * 60_000, 'scheduled');
+    expect(brightDataService.triggerCollection).toHaveBeenCalledTimes(2);
+    expect(brightDataService.triggerCollection.mock.calls[0][0]).toHaveLength(7);
+    expect(brightDataService.triggerCollection.mock.calls[1][0]).toHaveLength(2);
+
+    // 2. Toggle ON via updateConfig -> saves tokens: runs rotated subset (5 groups in 1 batch)
+    brightDataService.triggerCollection.mockClear();
+    await service.updateConfig({ smartRotationEnabled: true });
+    expect(getStoredConfig().smartRotationEnabled).toBe(true);
+
+    await (service as any).runActiveGroupsInternal(undefined, 30 * 60_000, 'scheduled');
+    expect(brightDataService.triggerCollection).toHaveBeenCalledTimes(1);
+    expect(brightDataService.triggerCollection.mock.calls[0][0]).toHaveLength(5);
+  });
 });

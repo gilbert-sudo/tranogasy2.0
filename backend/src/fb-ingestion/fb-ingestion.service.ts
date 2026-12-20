@@ -511,6 +511,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         isLive: false,
         pollIntervalMinutes: 30,
         onlyActiveHours: true,
+        smartRotationEnabled: false,
         activeHourStart: 6,
         activeHourEnd: 22,
         geminiModel: 'gemini-3-flash-preview',
@@ -1340,6 +1341,9 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     if (typeof patch.onlyActiveHours === 'boolean') {
       allowed.onlyActiveHours = patch.onlyActiveHours;
     }
+    if (typeof patch.smartRotationEnabled === 'boolean') {
+      allowed.smartRotationEnabled = patch.smartRotationEnabled;
+    }
     if (typeof patch.activeHourStart === 'number') {
       allowed.activeHourStart = Math.max(0, Math.min(23, Math.round(patch.activeHourStart)));
     }
@@ -1407,6 +1411,16 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       ) {
         changes.push(
           allowed.onlyActiveHours ? `Heures actives ${nextStart}h–${nextEnd}h` : 'Mode 24h/24',
+        );
+      }
+      if (
+        typeof allowed.smartRotationEnabled === 'boolean' &&
+        allowed.smartRotationEnabled !== Boolean(prev.smartRotationEnabled)
+      ) {
+        changes.push(
+          allowed.smartRotationEnabled
+            ? 'Rotation intelligente : ACTIF (économie)'
+            : 'Rotation intelligente : DÉSACTIVÉ (pleine vitesse)',
         );
       }
       if (typeof allowed.geminiModel === 'string' && allowed.geminiModel !== prev.geminiModel) {
@@ -2371,7 +2385,9 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
   ): Promise<RunSummary> {
     const { config, targets } = await this.prepareActiveTargets(groupIds);
     const selectedTargets =
-      trigger === 'scheduled' && (!groupIds || groupIds.length === 0)
+      trigger === 'scheduled' &&
+      (!groupIds || groupIds.length === 0) &&
+      Boolean(config.smartRotationEnabled)
         ? this.selectTargetsForScheduledCycle(targets, config)
         : targets;
     const targetSummary =

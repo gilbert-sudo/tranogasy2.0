@@ -85,6 +85,7 @@ export class FbIngestionController {
       isLive?: boolean;
       pollIntervalMinutes?: number;
       onlyActiveHours?: boolean;
+      smartRotationEnabled?: boolean;
       activeHourStart?: number;
       activeHourEnd?: number;
       geminiModel?: string;

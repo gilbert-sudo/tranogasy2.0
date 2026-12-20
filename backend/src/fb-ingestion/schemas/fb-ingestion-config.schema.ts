@@ -163,6 +163,9 @@ export class FbIngestionConfig {
   @Prop({ default: true })
   onlyActiveHours: boolean;
 
+  @Prop({ default: false })
+  smartRotationEnabled?: boolean;
+
   @Prop({ default: 6, min: 0, max: 23 })
   activeHourStart: number;
 
