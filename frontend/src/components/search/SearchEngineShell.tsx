@@ -96,7 +96,7 @@ export default function SearchEngineShell({
     isLoading,
     isLocatingUser,
     filters,
-    viewMode,
+    viewMode: storeViewMode,
     isFilterModalOpen,
     isRadarClickMode,
     selectedPropertyId,
@@ -110,7 +110,7 @@ export default function SearchEngineShell({
     resetFilters,
     setLocationZone,
     clearLocationZone,
-    setViewMode,
+    setViewMode: setStoreViewMode,
     setIsFilterModalOpen,
     setIsRadarClickMode,
     setSelectedPropertyId,
@@ -126,6 +126,43 @@ export default function SearchEngineShell({
     seoContext?.routeKey,
   );
 
+  // Derive active viewMode synchronously from ?mode= so arriving on /search?mode=map opens directly on the map with zero flash of list mode
+  const urlModeParam = searchParams.get('mode');
+  const validUrlMode: SearchViewMode | null =
+    urlModeParam && ['map', 'split', 'list', 'feed'].includes(urlModeParam)
+      ? (urlModeParam as SearchViewMode)
+      : null;
+  const [prevUrlMode, setPrevUrlMode] = useState<SearchViewMode | null>(validUrlMode);
+  const [hasManualViewOverride, setHasManualViewOverride] = useState(false);
+
+  if (prevUrlMode !== validUrlMode) {
+    setPrevUrlMode(validUrlMode);
+    setHasManualViewOverride(false);
+  }
+
+  const viewMode: SearchViewMode =
+    validUrlMode && !hasManualViewOverride ? validUrlMode : storeViewMode;
+
+  const setViewMode = useCallback(
+    (nextMode: SearchViewMode) => {
+      setHasManualViewOverride(true);
+      setStoreViewMode(nextMode);
+    },
+    [setStoreViewMode],
+  );
+
+  // Sync URL ?mode= into external Zustand store without calling React setState inside the effect
+  const lastAppliedUrlModeRef = useRef<SearchViewMode | null>(null);
+  useEffect(() => {
+    if (!validUrlMode) {
+      lastAppliedUrlModeRef.current = null;
+      return;
+    }
+    if (lastAppliedUrlModeRef.current === validUrlMode) return;
+    lastAppliedUrlModeRef.current = validUrlMode;
+    setStoreViewMode(validUrlMode);
+  }, [validUrlMode, setStoreViewMode]);
+
   // Sync map focus & default list mode when arriving on a programmatic SEO route (/immobilier/...)
   useEffect(() => {
     if (!seoContext?.routeKey) return;
@@ -139,7 +176,7 @@ export default function SearchEngineShell({
       setMapZoom(seoContext.initialZoom);
     }
     if (!searchParams.get('mode')) {
-      setViewMode('list');
+      setStoreViewMode('list');
     }
   }, [
     seoContext,
@@ -147,7 +184,7 @@ export default function SearchEngineShell({
     setSelectedPropertyId,
     setMapCenter,
     setMapZoom,
-    setViewMode,
+    setStoreViewMode,
   ]);
 
   // Reset progressive list windows when filters or viewMode change
@@ -262,7 +299,6 @@ export default function SearchEngineShell({
     const categoryParam = searchParams.get('category');
     const cityParam = searchParams.get('city');
     const openFiltersParam = searchParams.get('openFilters');
-    const modeParam = searchParams.get('mode');
 
     const patch: Partial<SearchFilters> = {};
 
@@ -289,10 +325,6 @@ export default function SearchEngineShell({
       setMapZoom(targetMarket.defaultZoom);
     }
 
-    if (modeParam && ['map', 'split', 'list', 'feed'].includes(modeParam)) {
-      setViewMode(modeParam as SearchViewMode);
-    }
-
     if (openFiltersParam === '1' || openFiltersParam === 'true') {
       setIsFilterModalOpen(true);
     }
@@ -302,7 +334,6 @@ export default function SearchEngineShell({
     setMapCenter,
     setMapZoom,
     setLocationZone,
-    setViewMode,
     setIsFilterModalOpen,
   ]);
 

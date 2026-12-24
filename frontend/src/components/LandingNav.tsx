@@ -18,6 +18,7 @@ import {
 import { useModalStore } from '@/store/modalStore';
 import { useUserStore } from '@/store/userStore';
 import { usePropertyStore } from '@/store/propertyStore';
+import { useSearchStore, SearchViewMode } from '@/store/searchStore';
 import { SEARCH_CATEGORY_OPTIONS } from '@/lib/propertyTypes';
 import { DEFAULT_MARKET, MADAGASCAR_MARKETS } from '@/lib/markets';
 import { propertyService } from '@/services/property.service';
@@ -63,7 +64,13 @@ export default function LandingNav() {
   }, [warmSearchExperience]);
 
   const launchSearchEngine = useCallback(
-    (opts?: { openFilters?: boolean; queryOverride?: string; categoryOverride?: string; focusSearch?: boolean }) => {
+    (opts?: {
+      openFilters?: boolean;
+      queryOverride?: string;
+      categoryOverride?: string;
+      focusSearch?: boolean;
+      mode?: SearchViewMode;
+    }) => {
       const params = new URLSearchParams();
       const q = (opts?.queryOverride ?? searchQuery).trim();
       if (q) params.set('q', q);
@@ -82,6 +89,11 @@ export default function LandingNav() {
 
       if (opts?.openFilters) {
         params.set('openFilters', '1');
+      }
+
+      if (opts?.mode) {
+        params.set('mode', opts.mode);
+        useSearchStore.getState().setViewMode(opts.mode);
       }
 
       const qs = params.toString();
@@ -726,7 +738,7 @@ export default function LandingNav() {
                 type="button"
                 onMouseEnter={warmSearchExperience}
                 onTouchStart={warmSearchExperience}
-                onClick={() => launchSearchEngine()}
+                onClick={() => launchSearchEngine({ mode: 'map' })}
                 className="flex items-center gap-2.5 h-12 md:h-13 px-5 sm:px-6 rounded-full flex-shrink-0
                   bg-zinc-950 dark:bg-white text-white dark:text-zinc-950
                   shadow-[0_8px_24px_rgba(0,0,0,0.18)]

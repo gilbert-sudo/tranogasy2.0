@@ -210,50 +210,61 @@ function SearchFloatingBottomHudComponent({
           }`}
         />
 
-        {/* ── RIGHT: Single-Row View Mode Switcher (Liste prioritized first, Carte prominent second) ── */}
+        {/* ── RIGHT: Single-Row View Mode Switcher ── */}
         <div className="flex-1 grid grid-cols-3 sm:flex sm:flex-initial items-center gap-1 sm:gap-1.5 min-w-0">
           {/* 1. Liste (Primary Default View) */}
           <button
             type="button"
+            aria-pressed={viewMode === 'list'}
             onClick={() => onSetViewMode('list')}
             className={`flex items-center justify-center gap-1.5 h-12 px-2 sm:px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer min-w-0 ${
               viewMode === 'list'
                 ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
                 : isFeedMode
                 ? 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-950 dark:hover:text-white'
             }`}
           >
             <LayoutGrid className="w-4.5 h-4.5 stroke-[2] shrink-0" />
             <span className="truncate">Liste</span>
           </button>
 
-          {/* 2. Carte (Prominent Map Option) */}
+          {/* 2. Carte (Interactive Map View) */}
           <button
             type="button"
+            aria-pressed={viewMode === 'map'}
             onClick={() => onSetViewMode('map')}
-            className={`flex items-center justify-center gap-1.5 h-12 px-2 sm:px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer min-w-0 ${
+            className={`group flex items-center justify-center gap-1.5 h-12 px-2 sm:px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer min-w-0 ${
               viewMode === 'map'
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-[0_4px_14px_rgba(0,0,0,0.2)] dark:shadow-[0_4px_14px_rgba(255,255,255,0.16)]'
                 : isFeedMode
                 ? 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                : 'bg-brand-green/12 text-brand-green border border-brand-green/30 font-semibold hover:bg-brand-green/20'
+                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-950 dark:hover:text-white'
             }`}
           >
-            <MapIcon className="w-4.5 h-4.5 stroke-[2] shrink-0" />
+            <MapIcon
+              className={`w-4.5 h-4.5 stroke-[2] shrink-0 transition-colors duration-200 ${
+                viewMode === 'map'
+                  ? 'text-brand-green'
+                  : isFeedMode
+                  ? 'text-zinc-200 group-hover:text-brand-green'
+                  : 'text-zinc-700 dark:text-zinc-300 group-hover:text-brand-green'
+              }`}
+            />
             <span className="truncate">Carte</span>
           </button>
 
           {/* 3. Split (Desktop Only) */}
           <button
             type="button"
+            aria-pressed={viewMode === 'split'}
             onClick={() => onSetViewMode('split')}
             className={`hidden lg:flex items-center justify-center gap-1.5 h-12 px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer ${
               viewMode === 'split'
                 ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
                 : isFeedMode
                 ? 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-950 dark:hover:text-white'
             }`}
           >
             <Columns2 className="w-4.5 h-4.5 stroke-[2] shrink-0" />
@@ -263,11 +274,12 @@ function SearchFloatingBottomHudComponent({
           {/* 4. Mode Immersif / TranoFeed (TikTok Mode) */}
           <button
             type="button"
+            aria-pressed={viewMode === 'feed'}
             onClick={() => onSetViewMode('feed')}
             className={`flex items-center justify-center gap-1.5 h-12 px-2 sm:px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer min-w-0 ${
               viewMode === 'feed'
                 ? 'bg-brand-green text-white font-semibold shadow-[0_4px_14px_rgba(124,189,30,0.45)]'
-                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-950 dark:hover:text-white'
             }`}
           >
             <Play className="w-4.5 h-4.5 stroke-[2] fill-current shrink-0" />

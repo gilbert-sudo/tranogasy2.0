@@ -20,6 +20,7 @@ import { TbAirConditioning, TbBuildingCastle, TbWash } from "react-icons/tb";
 import { TfiLayoutSidebarLeft } from "react-icons/tfi";
 import PropertyLocationDisplayer from '@/components/map/PropertyLocationDisplayer';
 import PropertyEntryFees from '@/components/property/PropertyEntryFees';
+import PropertyPublishedDate from '@/components/property/PropertyPublishedDate';
 import PropertyPhotoLightbox from '@/components/property/PropertyPhotoLightbox';
 import TikTokCommentsDrawer from '@/components/feed/TikTokCommentsDrawer';
 import TikTokContactModal from '@/components/feed/TikTokContactModal';
@@ -767,12 +768,25 @@ function PropertyDetailsContent({
         </p>
       )}
       
-      <div className="flex items-start gap-2 text-zinc-600 dark:text-zinc-300 mb-3 lg:mb-6">
+      <div
+        className={`flex items-start gap-2 text-zinc-600 dark:text-zinc-300 ${
+          property.created_at && !Number.isNaN(Date.parse(property.created_at))
+            ? 'mb-1.5 lg:mb-2'
+            : 'mb-3 lg:mb-6'
+        }`}
+      >
         <MapPin className="h-4.5 w-4.5 text-brand-green shrink-0 mt-0.5" />
         <span className="font-semibold text-sm sm:text-base">
           {property.city?.fokontany} {property.city?.commune} {property.city?.district}
         </span>
       </div>
+
+      <PropertyPublishedDate
+        createdAt={property.created_at}
+        refreshedAt={property.refreshedAt}
+        isExpired={isExpiredListing}
+        className="mb-3.5 lg:mb-5"
+      />
 
       <div className="mb-4 lg:mb-6">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
@@ -1045,13 +1059,15 @@ function PropertyDetailsContent({
                         <span className="font-bold text-zinc-900 dark:text-white group-hover:text-brand-green transition-colors text-sm sm:text-base truncate">
                           {property.owner?.role === "admin" ? (property.sources?.username || "TranoGasy") : (property.owner?.username || "Utilisateur")}
                         </span>
-                        <span
-                          className="text-xs text-brand-green font-semibold mt-0.5"
-                          title={formatExactPublicationDateTime(property.created_at) ? `Publiée le ${formatExactPublicationDateTime(property.created_at)}` : undefined}
-                          suppressHydrationWarning
-                        >
-                          Publiée {formatPublicationDateTime(property.created_at)}
-                        </span>
+                        {property.created_at && formatPublicationDateTime(property.created_at, { lowercase: true, fallback: '' }) && (
+                          <span
+                            className="text-xs text-brand-green font-semibold mt-0.5"
+                            title={formatExactPublicationDateTime(property.created_at) ? `Publiée le ${formatExactPublicationDateTime(property.created_at)}` : undefined}
+                            suppressHydrationWarning
+                          >
+                            Publiée {formatPublicationDateTime(property.created_at, { lowercase: true, fallback: '' })}
+                          </span>
+                        )}
                      </div>
                    </div>
                    <ChevronRight className="w-4.5 h-4.5 text-zinc-400 group-hover:text-brand-green group-hover:translate-x-0.5 transition-all shrink-0" />
