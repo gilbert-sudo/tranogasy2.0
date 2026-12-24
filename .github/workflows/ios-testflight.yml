@@ -65,8 +65,10 @@ jobs:
   ios-testflight-fallback:
     name: Archive, Sign & Upload to TestFlight (Intel Fallback)
     needs: ios-testflight
+    # Must use always() instead of !cancelled(): when GitHub fails to acquire a macos-26 arm64 runner,
+    # it marks ios-testflight as cancelled, which caused !cancelled() to evaluate false and skip the fallback.
     if: >-
-      !cancelled() &&
+      always() &&
       inputs.runner != 'macos-26' &&
       inputs.runner != 'macos-26-intel' &&
       (needs.ios-testflight.result == 'failure' || needs.ios-testflight.result == 'cancelled') &&
