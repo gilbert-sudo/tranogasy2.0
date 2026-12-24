@@ -4,13 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'macOS runner pool (auto = macos-26 with automatic macos-26-intel fallback)'
+        description: 'macOS runner pool (default: macos-26-intel to avoid arm64 queue outages)'
         type: choice
-        default: 'auto'
+        default: 'macos-26-intel'
         options:
-          - auto
-          - macos-26
           - macos-26-intel
+          - macos-26
   push:
     branches:
       - main
@@ -39,41 +38,7 @@ concurrency:
 jobs:
   ios-testflight:
     name: Archive, Sign & Upload to TestFlight
-    runs-on: ${{ inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 30
-    outputs:
-      runner_acquired: ${{ steps.acquire.outputs.acquired }}
-
-    steps:
-      - name: Mark runner acquired
-        id: acquire
-        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build, Sign & Upload iOS to TestFlight
-        uses: ./.github/actions/ios-testflight-build
-        with:
-          apple_cert_p12_base64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
-          apple_cert_password: ${{ secrets.APPLE_CERT_PASSWORD }}
-          apple_provisioning_profile_base64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
-          app_store_connect_api_key_p8_base64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
-          app_store_connect_key_id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          app_store_connect_issuer_id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-
-  ios-testflight-fallback:
-    name: Archive, Sign & Upload to TestFlight (Intel Fallback)
-    needs: ios-testflight
-    # Must use always() instead of !cancelled(): when GitHub fails to acquire a macos-26 arm64 runner,
-    # it marks ios-testflight as cancelled, which caused !cancelled() to evaluate false and skip the fallback.
-    if: >-
-      always() &&
-      inputs.runner != 'macos-26' &&
-      inputs.runner != 'macos-26-intel' &&
-      (needs.ios-testflight.result == 'failure' || needs.ios-testflight.result == 'cancelled') &&
-      needs.ios-testflight.outputs.runner_acquired != 'true'
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.runner == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 35
 
     steps:
