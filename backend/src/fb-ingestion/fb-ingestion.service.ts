@@ -28,6 +28,10 @@ import {
 import { sanitizePropertyForViewer } from '../common/property-sanitizer.util';
 import { City, CityDocument } from '../cities/schemas/city.schema';
 import { Property, PropertyDocument } from '../properties/schemas/property.schema';
+import {
+  MarketPriceEstimateInput,
+  MarketPriceEstimatorService,
+} from '../properties/market-price-estimator.service';
 import { PropertiesService } from '../properties/properties.service';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import {
@@ -165,7 +169,17 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
     private readonly gcsService: FbGcsService,
     private readonly configService: ConfigService,
     @Optional() private readonly fbPlacesService?: FbPlacesService,
+    @Optional() private readonly marketPriceEstimator?: MarketPriceEstimatorService,
   ) { }
+
+  private async estimatePriceWithMarketModel(
+    input: MarketPriceEstimateInput,
+  ) {
+    if (this.marketPriceEstimator) {
+      return this.marketPriceEstimator.estimate(input);
+    }
+    return estimatePropertyPriceAriary(input);
+  }
 
   async onModuleInit(): Promise<void> {
     await this.ensureBootstrapped();
@@ -2568,10 +2582,13 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         aiNotes = `${aiNotes ? `${aiNotes} | ` : ''}${gcsUpload.redactedCount} photo(s) avec contact flouté automatiquement.`;
       }
 
-      const priceEstimation = estimatePropertyPriceAriary({
+      const priceEstimation = await this.estimatePriceWithMarketModel({
         type: parsedResult.type === 'sale' ? 'sale' : 'rent',
         houseType: parsedResult.houseType,
+        cityId: cityMatch.bestMatch?._id ? String(cityMatch.bestMatch._id) : null,
         fokontany: cityMatch.bestMatch?.label || null,
+        lat: cityMatch.resolvedCoords?.lat ?? cityMatch.bestMatch?.coords?.lat ?? null,
+        lng: cityMatch.resolvedCoords?.lng ?? cityMatch.bestMatch?.coords?.lng ?? null,
         locationHints: parsedResult.locationHints,
         rawText: `${post.content || ''}\n${parsedResult.description || ''}`,
         rooms: parsedResult.rooms,
@@ -2581,6 +2598,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         toilet: parsedResult.toilet,
         area: parsedResult.area,
         estimatedArea: parsedResult.estimatedArea,
+        floor: parsedResult.floor || null,
         features: parsedResult.features,
         visualCondition: parsedResult.visualCondition || null,
         geminiEstimateAriary:
@@ -3497,10 +3515,12 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         features: mergedFeatures,
       });
 
-      const priceEst = estimatePropertyPriceAriary({
-        type: hydratedEx.type === 'sale' ? 'sale' : 'rent',
+      const hydratedEstInput = {
+        type: (hydratedEx.type === 'sale' ? 'sale' : 'rent') as 'sale' | 'rent',
         houseType: hydratedEx.houseType,
         fokontany: item.matchedCityLabel || null,
+        lat: item.resolvedCoords?.lat ?? null,
+        lng: item.resolvedCoords?.lng ?? null,
         locationHints: hydratedEx.locationHints,
         rawText: `${item.rawContent || ''}\n${hydratedEx.description || ''}`,
         rooms: hydratedEx.rooms,
@@ -3510,13 +3530,17 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         toilet: hydratedEx.toilet,
         area: hydratedEx.area,
         estimatedArea: hydratedEx.estimatedArea,
+        floor: hydratedEx.floor || null,
         features: mergedFeatures,
         visualCondition: hydratedEx.visualCondition || null,
         geminiEstimateAriary:
           hydratedEx.type === 'sale'
             ? hydratedEx.estimatedPrice
             : hydratedEx.estimatedRent,
-      });
+      };
+      const priceEst = this.marketPriceEstimator
+        ? this.marketPriceEstimator.estimateSync(hydratedEstInput)
+        : estimatePropertyPriceAriary(hydratedEstInput);
       hydratedEx.estimatedPrice =
         hydratedEx.type === 'sale'
           ? Number(hydratedEx.estimatedPrice) > 0
@@ -3855,10 +3879,13 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       features: mergedFeatures,
     });
 
-    const priceEst = estimatePropertyPriceAriary({
+    const priceEst = await this.estimatePriceWithMarketModel({
       type: extracted.type === 'sale' ? 'sale' : 'rent',
       houseType: extracted.houseType,
+      cityId: candidate.matchedCityId ? String(candidate.matchedCityId) : null,
       fokontany: candidate.matchedCityLabel || null,
+      lat: candidate.resolvedCoords?.lat ?? null,
+      lng: candidate.resolvedCoords?.lng ?? null,
       locationHints: extracted.locationHints,
       rawText: `${candidate.rawContent || ''}\n${extracted.description || ''}`,
       rooms: extracted.rooms,
@@ -3868,6 +3895,7 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       toilet: extracted.toilet,
       area: extracted.area,
       estimatedArea: extracted.estimatedArea,
+      floor: extracted.floor || null,
       features: mergedFeatures,
       visualCondition: extracted.visualCondition || null,
       geminiEstimateAriary:
@@ -4097,10 +4125,12 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       features: mergedFeatures,
     });
 
-    const priceEst = estimatePropertyPriceAriary({
-      type: extracted.type === 'sale' ? 'sale' : 'rent',
+    const reanalyzedEstInput = {
+      type: (extracted.type === 'sale' ? 'sale' : 'rent') as 'sale' | 'rent',
       houseType: extracted.houseType,
       fokontany: candidate.matchedCityLabel || null,
+      lat: candidate.resolvedCoords?.lat ?? null,
+      lng: candidate.resolvedCoords?.lng ?? null,
       locationHints: extracted.locationHints,
       rawText: `${candidate.rawContent || ''}\n${restoredDesc}`,
       rooms: extracted.rooms,
@@ -4110,13 +4140,17 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       toilet: extracted.toilet,
       area: extracted.area,
       estimatedArea: extracted.estimatedArea,
+      floor: extracted.floor || null,
       features: mergedFeatures,
       visualCondition: extracted.visualCondition || null,
       geminiEstimateAriary:
         extracted.type === 'sale'
           ? extracted.estimatedPrice
           : extracted.estimatedRent,
-    });
+    };
+    const priceEst = this.marketPriceEstimator
+      ? this.marketPriceEstimator.estimateSync(reanalyzedEstInput)
+      : estimatePropertyPriceAriary(reanalyzedEstInput);
     extracted.estimatedPrice =
       extracted.type === 'sale' ? priceEst.estimatedAmount : null;
     extracted.estimatedRent =
@@ -4373,12 +4407,15 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
 
     const amount = ex.type === 'sale' ? Number(ex.price) : Number(ex.rent);
     const hasExplicitAmount = Number.isFinite(amount) && amount > 0;
-    const fallbackEstimation = estimatePropertyPriceAriary({
+    const fallbackEstimation = await this.estimatePriceWithMarketModel({
       type: ex.type === 'sale' ? 'sale' : 'rent',
       houseType: ex.houseType,
+      cityId: String(cityDoc._id),
       fokontany: cityDoc.fokontany || null,
       commune: cityDoc.commune || null,
       district: cityDoc.district || null,
+      lat: candidate.resolvedCoords?.lat ?? cityDoc.coords?.lat ?? null,
+      lng: candidate.resolvedCoords?.lng ?? cityDoc.coords?.lng ?? null,
       locationHints: ex.locationHints,
       rawText: `${candidate.rawContent || ''}\n${ex.description || ''}`,
       rooms: ex.rooms,
@@ -4388,19 +4425,23 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
       toilet: ex.toilet,
       area: ex.area,
       estimatedArea: ex.estimatedArea,
+      floor: ex.floor || null,
       features: ex.features,
       visualCondition: ex.visualCondition || null,
       geminiEstimateAriary:
         ex.type === 'sale' ? ex.estimatedPrice : ex.estimatedRent,
     });
+    const useModelEstimate =
+      'modelSource' in fallbackEstimation &&
+      fallbackEstimation.modelSource === 'database_hybrid';
     const resolvedEstimatedAmount =
       ex.type === 'sale'
-        ? Number(ex.estimatedPrice) > 0
-          ? Math.round(Number(ex.estimatedPrice))
-          : fallbackEstimation.estimatedAmount
-        : Number(ex.estimatedRent) > 0
-          ? Math.round(Number(ex.estimatedRent))
-          : fallbackEstimation.estimatedAmount;
+        ? useModelEstimate || !(Number(ex.estimatedPrice) > 0)
+          ? fallbackEstimation.estimatedAmount
+          : Math.round(Number(ex.estimatedPrice))
+        : useModelEstimate || !(Number(ex.estimatedRent) > 0)
+          ? fallbackEstimation.estimatedAmount
+          : Math.round(Number(ex.estimatedRent));
 
     const normalizedAuthorName =
       candidate.authorName &&
@@ -4487,15 +4528,16 @@ export class FbIngestionService implements OnModuleInit, OnModuleDestroy {
         }),
       isPriceEstimated: !hasExplicitAmount,
       estimatedPriceMin:
-        Number(ex.estimatedPriceMin) > 0
-          ? Math.round(Number(ex.estimatedPriceMin))
-          : fallbackEstimation.minAmount,
+        useModelEstimate || !(Number(ex.estimatedPriceMin) > 0)
+          ? fallbackEstimation.minAmount
+          : Math.round(Number(ex.estimatedPriceMin)),
       estimatedPriceMax:
-        Number(ex.estimatedPriceMax) > 0
-          ? Math.round(Number(ex.estimatedPriceMax))
-          : fallbackEstimation.maxAmount,
-      estimatedPriceConfidence:
-        ex.estimatedPriceConfidence || fallbackEstimation.confidence,
+        useModelEstimate || !(Number(ex.estimatedPriceMax) > 0)
+          ? fallbackEstimation.maxAmount
+          : Math.round(Number(ex.estimatedPriceMax)),
+      estimatedPriceConfidence: useModelEstimate
+        ? fallbackEstimation.confidence
+        : ex.estimatedPriceConfidence || fallbackEstimation.confidence,
       visualCondition: ex.visualCondition || null,
       qualityScore:
         Number(ex.qualityScore) > 0

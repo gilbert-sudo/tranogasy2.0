@@ -1,18 +1,11 @@
+import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import {
-  ArrowRight,
-  Building2,
-  ChevronRight,
-  Compass,
-  Home,
-  Landmark,
-  MapPin,
-  Store,
-} from 'lucide-react';
-import Header from '@/components/Header';
-import PropertyCard from '@/components/PropertyCard';
-import SeoDirectoryFooter from '@/components/seo/SeoDirectoryFooter';
+import { ChevronRight } from 'lucide-react';
+import SearchEngineShell, {
+  SearchSeoContext,
+} from '@/components/search/SearchEngineShell';
+import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
 import { HOUSE_TYPE_VALUES, stripAccentsLower } from '@/lib/propertyTypes';
 import {
   SEO_CATEGORY_INFO,
@@ -21,6 +14,7 @@ import {
   SITE_NAME,
   SITE_URL,
   buildItemListJsonLd,
+  fetchServerMapIndex,
   fetchServerPopularCities,
   fetchServerProperties,
   formatAriary,
@@ -62,22 +56,41 @@ export const metadata: Metadata = {
   },
 };
 
-const CATEGORY_ICONS = {
-  maison: Home,
-  appartement: Building2,
-  villa: Landmark,
-  bureau: Building2,
-  tsena: Store,
-} as const;
+function SearchBootFallback() {
+  return (
+    <div className="w-full h-[100dvh] -mb-16 md:-mb-24 lg:-mb-8 bg-zinc-50 dark:bg-zinc-950 flex flex-col items-center justify-center p-6 select-none">
+      <div className="relative flex items-center justify-center mb-5">
+        <span className="w-20 h-20 rounded-full bg-brand-green/20 animate-radar-wave absolute" />
+        <div className="w-14 h-14 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 flex items-center justify-center shadow-2xl">
+          <span className="w-3.5 h-3.5 rounded-full bg-brand-green animate-ping" />
+        </div>
+      </div>
+      <p className="font-outfit font-light text-sm sm:text-base text-zinc-600 dark:text-zinc-400 tracking-wide">
+        Chargement des annonces…
+      </p>
+    </div>
+  );
+}
 
 export default async function ImmobilierHubPage() {
-  const [rentResult, saleResult, popularCities] = await Promise.all([
-    fetchServerProperties({ page: 1, limit: 8, type: 'rent', revalidateSeconds: 1800 }),
-    fetchServerProperties({ page: 1, limit: 4, type: 'sale', revalidateSeconds: 1800 }),
-    fetchServerPopularCities(50),
-  ]);
+  const [initialSnapshot, rentResult, saleResult, popularCities] =
+    await Promise.all([
+      fetchServerMapIndex(DEFAULT_MARKET_SLUG, 60),
+      fetchServerProperties({
+        page: 1,
+        limit: 8,
+        type: 'rent',
+        revalidateSeconds: 1800,
+      }),
+      fetchServerProperties({
+        page: 1,
+        limit: 4,
+        type: 'sale',
+        revalidateSeconds: 1800,
+      }),
+      fetchServerPopularCities(50),
+    ]);
 
-  const totalListings = rentResult.total + saleResult.total;
   const antananarivoLocations = SEO_LOCATIONS.filter(
     (loc) => loc.parentCity === 'Antananarivo',
   );
@@ -86,7 +99,10 @@ export default async function ImmobilierHubPage() {
   );
 
   // Aggregate live city stats per curated SEO neighborhood slug
-  const locationStats = new Map<string, { count: number; avgRent: number | null }>();
+  const locationStats = new Map<
+    string,
+    { count: number; avgRent: number | null }
+  >();
   for (const loc of SEO_LOCATIONS) {
     const q = stripAccentsLower(loc.query);
     let count = 0;
@@ -113,6 +129,18 @@ export default async function ImmobilierHubPage() {
       });
     }
   }
+
+  const seoContext: SearchSeoContext = {
+    routeKey: '/immobilier',
+    heading: 'Immobilier à Madagascar',
+    subtitle:
+      'Location & vente par quartier · Maisons, appartements, villas, bureaux et tsena vérifiés',
+    initialFilters: {
+      type: 'rent',
+      houseType: 'all',
+      query: '',
+    },
+  };
 
   const hubJsonLd = {
     '@context': 'https://schema.org',
@@ -149,249 +177,123 @@ export default async function ImmobilierHubPage() {
     ],
   };
 
+  const editorialDirectoryFooter = (
+    <footer className="border-t border-zinc-200/70 dark:border-zinc-800/80 pt-10 sm:pt-12 space-y-10 font-outfit">
+      <nav
+        aria-label="Fil d'Ariane"
+        className="flex items-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500"
+      >
+        <Link
+          href="/"
+          className="hover:text-zinc-900 dark:hover:text-white transition-colors"
+        >
+          Accueil
+        </Link>
+        <ChevronRight className="h-3 w-3 opacity-60" />
+        <span className="font-medium text-zinc-600 dark:text-zinc-300">
+          Immobilier Madagascar
+        </span>
+      </nav>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12">
+        <div className="lg:col-span-5 space-y-6">
+          <div className="space-y-2.5">
+            <h2 className="text-lg font-semibold text-zinc-900 dark:text-white tracking-tight">
+              Location &amp; vente par type de bien
+            </h2>
+            <p className="text-sm font-light text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              Parcourez nos annonces vérifiées de maisons, appartements, studios,
+              villas, bureaux et tsena (<em>trano ahofa sy amidy</em>) à
+              Antananarivo et dans les grandes villes de Madagascar.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm font-light">
+            {HOUSE_TYPE_VALUES.map((ht) => (
+              <Link
+                key={`rent-${ht}`}
+                href={`/immobilier/location/${ht}`}
+                className="text-zinc-600 dark:text-zinc-400 hover:text-brand-green transition-colors truncate"
+              >
+                Location {SEO_CATEGORY_INFO[ht].singular}
+              </Link>
+            ))}
+            {HOUSE_TYPE_VALUES.map((ht) => (
+              <Link
+                key={`sale-${ht}`}
+                href={`/immobilier/vente/${ht}`}
+                className="text-zinc-600 dark:text-zinc-400 hover:text-brand-green transition-colors truncate"
+              >
+                Vente {SEO_CATEGORY_INFO[ht].singular}
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        <div className="lg:col-span-7 space-y-8">
+          <div className="space-y-3">
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-white tracking-tight">
+              Quartiers d&apos;Antananarivo
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-2.5 text-sm font-light">
+              {antananarivoLocations.map((loc) => {
+                const stat = locationStats.get(loc.slug);
+                return (
+                  <Link
+                    key={loc.slug}
+                    href={`/immobilier/location/${loc.slug}`}
+                    className="group flex flex-col"
+                  >
+                    <span className="text-zinc-700 dark:text-zinc-300 group-hover:text-brand-green transition-colors truncate">
+                      {loc.name}
+                    </span>
+                    {stat?.avgRent && (
+                      <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                        moy. {formatAriary(stat.avgRent)}/mois
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+
+          {provinceLocations.length > 0 && (
+            <div className="space-y-3 pt-6 border-t border-zinc-200/60 dark:border-zinc-800/70">
+              <h3 className="text-sm font-semibold text-zinc-900 dark:text-white tracking-tight">
+                Autres villes de Madagascar
+              </h3>
+              <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm font-light">
+                {provinceLocations.map((loc) => (
+                  <Link
+                    key={loc.slug}
+                    href={`/immobilier/location/${loc.slug}`}
+                    className="text-zinc-600 dark:text-zinc-400 hover:text-brand-green transition-colors"
+                  >
+                    Location {loc.name}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </footer>
+  );
+
   return (
-    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950">
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLd(hubJsonLd) }}
       />
-      <Header />
-
-      <div className="mx-auto w-full max-w-[2000px] px-4 sm:px-6 md:px-8 lg:px-28 xl:px-32 2xl:px-36 py-6 sm:py-10 space-y-12">
-        {/* Breadcrumb */}
-        <nav
-          aria-label="Fil d'Ariane"
-          className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400"
-        >
-          <Link href="/" className="hover:text-brand-green transition-colors">
-            Accueil
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-          <span className="font-semibold text-zinc-800 dark:text-zinc-200">
-            Immobilier Madagascar
-          </span>
-        </nav>
-
-        {/* Hero Banner */}
-        <section className="rounded-3xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 sm:p-10 shadow-xs space-y-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-brand-green/15 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-brand-green">
-              Annuaire Immobilier Madagascar
-            </span>
-            {totalListings > 0 && (
-              <span className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1 text-xs font-bold text-zinc-700 dark:text-zinc-300">
-                {totalListings.toLocaleString('fr-FR')} annonces actives
-              </span>
-            )}
-          </div>
-
-          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-zinc-900 dark:text-white leading-tight max-w-4xl">
-            Immobilier à Madagascar : Location &amp; Vente par Quartier
-          </h1>
-
-          <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 max-w-3xl leading-relaxed">
-            Parcourez le marché immobilier malgache en toute transparence. Retrouvez nos annonces
-            vérifiées de maisons, appartements, studios, villas, bureaux et tsena (
-            <em>trano ahofa sy amidy</em>) classées par fokontany à Antananarivo et dans les
-            grandes villes de Madagascar.
-          </p>
-
-          <div className="flex flex-wrap gap-3 pt-1">
-            <Link
-              href="/immobilier/location"
-              className="inline-flex items-center gap-2 rounded-full bg-brand-green text-white px-5 py-2.5 text-sm font-bold shadow-sm hover:opacity-95 transition-opacity"
-            >
-              <span>Locations ({rentResult.total.toLocaleString('fr-FR')})</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link
-              href="/immobilier/vente"
-              className="inline-flex items-center gap-2 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 px-5 py-2.5 text-sm font-bold shadow-sm hover:opacity-90 transition-opacity"
-            >
-              <span>Ventes ({saleResult.total.toLocaleString('fr-FR')})</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link
-              href="/search"
-              className="inline-flex items-center gap-2 rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 px-5 py-2.5 text-sm font-bold hover:border-brand-green transition-colors"
-            >
-              <Compass className="h-4 w-4 text-brand-green" />
-              <span>Carte Interactive</span>
-            </Link>
-          </div>
-        </section>
-
-        {/* Browse by Property Type */}
-        <section className="space-y-4">
-          <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight">
-            Parcourir par type de bien
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            {HOUSE_TYPE_VALUES.map((ht) => {
-              const info = SEO_CATEGORY_INFO[ht];
-              const Icon = CATEGORY_ICONS[ht];
-              return (
-                <div
-                  key={ht}
-                  className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 flex flex-col justify-between gap-4 shadow-2xs"
-                >
-                  <div className="space-y-2">
-                    <div className="h-10 w-10 rounded-xl bg-brand-green/10 text-brand-green flex items-center justify-center">
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <h3 className="font-extrabold text-base text-zinc-900 dark:text-white">
-                      {info.plural}
-                    </h3>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      {info.malagasyAlias}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-                    <Link
-                      href={`/immobilier/location/${ht}`}
-                      className="flex-1 text-center rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-brand-green hover:text-white px-3 py-1.5 text-xs font-bold text-zinc-800 dark:text-zinc-200 transition-colors"
-                    >
-                      Location
-                    </Link>
-                    <Link
-                      href={`/immobilier/vente/${ht}`}
-                      className="flex-1 text-center rounded-full border border-zinc-200 dark:border-zinc-700 hover:border-zinc-900 dark:hover:border-white px-3 py-1.5 text-xs font-bold text-zinc-700 dark:text-zinc-300 transition-colors"
-                    >
-                      Vente
-                    </Link>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Antananarivo Neighborhoods Directory */}
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight">
-                Quartiers d’Antananarivo (Location &amp; Trano Ahofa)
-              </h2>
-              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Accédez aux loyers moyens et aux biens disponibles dans les quartiers clés de Tana.
-              </p>
-            </div>
-            <Link
-              href="/immobilier/location/antananarivo"
-              className="text-xs sm:text-sm font-bold text-brand-green hover:underline inline-flex items-center gap-1"
-            >
-              Tout Antananarivo <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
-            {antananarivoLocations.map((loc) => {
-              const stat = locationStats.get(loc.slug);
-              return (
-                <Link
-                  key={loc.slug}
-                  href={`/immobilier/location/${loc.slug}`}
-                  className="group rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 hover:border-brand-green transition-all shadow-2xs flex flex-col justify-between gap-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="font-bold text-sm text-zinc-900 dark:text-white group-hover:text-brand-green transition-colors">
-                        {loc.name}
-                      </h3>
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {loc.zoneLabel}
-                      </p>
-                    </div>
-                    <MapPin className="h-4 w-4 text-zinc-400 group-hover:text-brand-green shrink-0 transition-colors" />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
-                    <span className="font-semibold text-zinc-600 dark:text-zinc-300">
-                      {stat?.count ? `${stat.count}+ annonces` : 'Voir les biens'}
-                    </span>
-                    {stat?.avgRent ? (
-                      <span className="font-bold text-brand-green">
-                        Moy. {formatAriary(stat.avgRent)}
-                      </span>
-                    ) : (
-                      <span className="font-semibold text-brand-green">Explorer →</span>
-                    )}
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Province Cities */}
-        <section className="space-y-4">
-          <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight">
-            Grandes villes de Madagascar
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
-            {provinceLocations.map((loc) => (
-              <Link
-                key={loc.slug}
-                href={`/immobilier/location/${loc.slug}`}
-                className="group rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 hover:border-brand-green transition-colors text-center"
-              >
-                <p className="font-bold text-sm text-zinc-900 dark:text-white group-hover:text-brand-green transition-colors">
-                  {loc.name}
-                </p>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  {loc.region}
-                </p>
-              </Link>
-            ))}
-          </div>
-        </section>
-
-        {/* Latest Rentals SSR Grid */}
-        {rentResult.properties.length > 0 && (
-          <section className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight">
-                Dernières locations vérifiées à Madagascar
-              </h2>
-              <Link
-                href="/immobilier/location"
-                className="text-xs sm:text-sm font-bold text-brand-green hover:underline inline-flex items-center gap-1"
-              >
-                Voir toutes les locations <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {rentResult.properties.map((prop, idx) => (
-                <PropertyCard key={prop._id} property={prop} priority={idx < 4} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Latest Sales SSR Grid */}
-        {saleResult.properties.length > 0 && (
-          <section className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight">
-                Derniers biens immobiliers à vendre
-              </h2>
-              <Link
-                href="/immobilier/vente"
-                className="text-xs sm:text-sm font-bold text-brand-green hover:underline inline-flex items-center gap-1"
-              >
-                Voir toutes les ventes <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {saleResult.properties.map((prop) => (
-                <PropertyCard key={prop._id} property={prop} />
-              ))}
-            </div>
-          </section>
-        )}
-      </div>
-
-      <SeoDirectoryFooter showFaq={false} totalListings={totalListings} />
-    </div>
+      <Suspense fallback={<SearchBootFallback />}>
+        <SearchEngineShell
+          initialSnapshot={initialSnapshot}
+          seoContext={seoContext}
+          footerSlot={editorialDirectoryFooter}
+        />
+      </Suspense>
+    </>
   );
 }

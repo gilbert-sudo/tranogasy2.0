@@ -31,6 +31,7 @@ import { City, CityDocument } from '../cities/schemas/city.schema';
 import { Feature, FeatureDocument } from '../features/schemas/feature.schema';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { PropertiesCatalogCacheService } from './properties-catalog-cache.service';
+import { MarketPriceEstimatorService } from './market-price-estimator.service';
 import { Counter, CounterDocument } from './schemas/property-counter.schema';
 import { Property, PropertyDocument } from './schemas/property.schema';
 
@@ -44,6 +45,8 @@ export class PropertiesService {
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     @Optional()
     private readonly catalogCache?: PropertiesCatalogCacheService,
+    @Optional()
+    private readonly marketPriceEstimator?: MarketPriceEstimatorService,
   ) { }
 
   public notifyCatalogChanged(marketSlug?: string | null): void {
@@ -235,12 +238,12 @@ export class PropertiesService {
     const hasExplicitAmount =
       data.type === 'sale' ? salePrice > 0 : monthlyRent > 0;
 
-    // 6d. Hybrid price estimation when explicit price/rent is missing (or pre-computed by scraper)
+    // 6d. Data-driven market price estimation when explicit price/rent is missing
     if (!hasExplicitAmount) {
       let cityDoc: any = null;
       if (data.city && Types.ObjectId.isValid(data.city)) {
         cityDoc = await this.cityModel
-          .findById(data.city, { fokontany: 1, commune: 1, district: 1 })
+          .findById(data.city, { fokontany: 1, commune: 1, district: 1, coords: 1 })
           .lean()
           .catch(() => null);
       }
@@ -248,12 +251,21 @@ export class PropertiesService {
         data.type === 'sale'
           ? Number(data.estimatedPrice || 0)
           : Number(data.estimatedRent || 0);
-      const estimation = estimatePropertyPriceAriary({
-        type: data.type === 'sale' ? 'sale' : 'rent',
+      const estInput = {
+        type: (data.type === 'sale' ? 'sale' : 'rent') as 'sale' | 'rent',
         houseType: data.houseType,
+        cityId: data.city ? String(data.city) : null,
         fokontany: cityDoc?.fokontany || null,
         commune: cityDoc?.commune || null,
         district: cityDoc?.district || null,
+        lat:
+          typeof data.coords?.lat === 'number'
+            ? data.coords.lat
+            : (typeof cityDoc?.coords?.lat === 'number' ? cityDoc.coords.lat : null),
+        lng:
+          typeof data.coords?.lng === 'number'
+            ? data.coords.lng
+            : (typeof cityDoc?.coords?.lng === 'number' ? cityDoc.coords.lng : null),
         rooms: data.rooms,
         livingRoom: data.livingRoom,
         kitchen: data.kitchen,
@@ -261,35 +273,42 @@ export class PropertiesService {
         toilet: data.toilet,
         area: data.area,
         estimatedArea: data.estimatedArea,
+        floor: data.floor || null,
         features: featureObj,
         visualCondition: data.visualCondition || null,
         geminiEstimateAriary: preEst > 0 ? preEst : null,
-      });
+      };
+      const estimation = this.marketPriceEstimator
+        ? await this.marketPriceEstimator.estimate(estInput)
+        : estimatePropertyPriceAriary(estInput);
+      const useModelEstimate =
+        'modelSource' in estimation && estimation.modelSource === 'database_hybrid';
       data.isPriceEstimated = true;
       data.rent = data.type === 'rent' ? null : data.rent;
       data.price = data.type === 'sale' ? null : data.price;
       data.estimatedRent =
         data.type === 'rent'
-          ? preEst > 0
-            ? Math.round(preEst)
-            : estimation.estimatedAmount
+          ? useModelEstimate || !(preEst > 0)
+            ? estimation.estimatedAmount
+            : Math.round(preEst)
           : null;
       data.estimatedPrice =
         data.type === 'sale'
-          ? preEst > 0
-            ? Math.round(preEst)
-            : estimation.estimatedAmount
+          ? useModelEstimate || !(preEst > 0)
+            ? estimation.estimatedAmount
+            : Math.round(preEst)
           : null;
       data.estimatedPriceMin =
-        Number(data.estimatedPriceMin) > 0
-          ? Math.round(Number(data.estimatedPriceMin))
-          : estimation.minAmount;
+        useModelEstimate || !(Number(data.estimatedPriceMin) > 0)
+          ? estimation.minAmount
+          : Math.round(Number(data.estimatedPriceMin));
       data.estimatedPriceMax =
-        Number(data.estimatedPriceMax) > 0
-          ? Math.round(Number(data.estimatedPriceMax))
-          : estimation.maxAmount;
-      data.estimatedPriceConfidence =
-        data.estimatedPriceConfidence || estimation.confidence;
+        useModelEstimate || !(Number(data.estimatedPriceMax) > 0)
+          ? estimation.maxAmount
+          : Math.round(Number(data.estimatedPriceMax));
+      data.estimatedPriceConfidence = useModelEstimate
+        ? estimation.confidence
+        : data.estimatedPriceConfidence || estimation.confidence;
     } else {
       data.isPriceEstimated = Boolean(data.isPriceEstimated);
     }

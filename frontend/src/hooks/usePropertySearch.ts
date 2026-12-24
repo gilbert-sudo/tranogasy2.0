@@ -2,7 +2,12 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { propertyService } from '@/services/property.service';
 import { cityService, removeDiacritics } from '@/services/city.service';
 import { usePropertyStore } from '@/store/propertyStore';
-import { useSearchStore, DEFAULT_ANTANANARIVO_CENTER } from '@/store/searchStore';
+import {
+  useSearchStore,
+  DEFAULT_ANTANANARIVO_CENTER,
+  INITIAL_SEARCH_FILTERS,
+  SearchFilters,
+} from '@/store/searchStore';
 import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
 import {
   MapIndexPayload,
@@ -272,6 +277,20 @@ export function getPropertyMapCoords(property: CoordLikeProperty | null | undefi
   };
 }
 
+// Format distance compactly for nearby badges (e.g. "850 m", "1.8 km", "4.2 km")
+export function formatDistanceLabel(meters?: number | null): string | null {
+  if (meters === null || meters === undefined || !Number.isFinite(meters) || meters < 0) {
+    return null;
+  }
+  if (meters < 1000) {
+    return `${Math.max(50, Math.round(meters / 50) * 50)} m`;
+  }
+  const km = meters / 1000;
+  return km < 10
+    ? `${km.toFixed(1).replace(/\.0$/, '')} km`
+    : `${Math.round(km)} km`;
+}
+
 // Format price compactly for map pills (e.g. "450k", "1.2M", "85M")
 export function formatCompactPrice(price?: number | null): string {
   if (!price || price <= 0) return 'Sur dmd';
@@ -319,10 +338,12 @@ const STALE_REVALIDATE_MS = 45_000;
 export function usePropertySearch(
   initialSnapshot?: MapIndexPayload | null,
   marketSlug: string = DEFAULT_MARKET_SLUG,
+  initialFiltersOverride?: Partial<SearchFilters> | null,
+  initialFiltersKey?: string,
 ) {
   const addPropertiesToGlobalStore = usePropertyStore((s) => s.addProperties);
 
-  const filters = useSearchStore((s) => s.filters);
+  const storeFilters = useSearchStore((s) => s.filters);
   const viewMode = useSearchStore((s) => s.viewMode);
   const mobileSheetSnap = useSearchStore((s) => s.mobileSheetSnap);
   const isFilterModalOpen = useSearchStore((s) => s.isFilterModalOpen);
@@ -339,6 +360,33 @@ export function usePropertySearch(
 
   const setFilter = useSearchStore((s) => s.setFilter);
   const setFilters = useSearchStore((s) => s.setFilters);
+
+  // Sync SSR route-derived initial filters into Zustand store on mount / route change,
+  // while using them synchronously during SSR & initial hydration so bots and users get instant filtered HTML.
+  const [syncedOverrideKey, setSyncedOverrideKey] = useState<string | null>(null);
+  const effectiveOverrideKey = initialFiltersOverride
+    ? (initialFiltersKey ?? JSON.stringify(initialFiltersOverride))
+    : null;
+
+  useEffect(() => {
+    if (!initialFiltersOverride || !effectiveOverrideKey) return;
+    if (syncedOverrideKey === effectiveOverrideKey) return;
+    setFilters({
+      ...INITIAL_SEARCH_FILTERS,
+      ...initialFiltersOverride,
+    });
+    setSyncedOverrideKey(effectiveOverrideKey);
+  }, [effectiveOverrideKey, initialFiltersOverride, syncedOverrideKey, setFilters]);
+
+  const filters = useMemo<SearchFilters>(() => {
+    if (initialFiltersOverride && effectiveOverrideKey !== syncedOverrideKey) {
+      return {
+        ...INITIAL_SEARCH_FILTERS,
+        ...initialFiltersOverride,
+      };
+    }
+    return storeFilters;
+  }, [storeFilters, initialFiltersOverride, effectiveOverrideKey, syncedOverrideKey]);
   const toggleFeature = useSearchStore((s) => s.toggleFeature);
   const clearFeatures = useSearchStore((s) => s.clearFeatures);
   const resetFilters = useSearchStore((s) => s.resetFilters);
@@ -849,8 +897,8 @@ export function usePropertySearch(
     });
   }, [indexedCatalog, filters]);
 
-  // Step 2: Apply Geo-Radius filtering + distance calculation + sort
-  const filteredProperties = useMemo(() => {
+  // Step 2: Apply Geo-Radius filtering + distance calculation + sort + nearby out-of-range suggestions
+  const { filteredProperties, nearbyOutOfRangeProperties } = useMemo(() => {
     const center = filters.searchCoords;
     const radius = filters.searchRadius;
     const refPoint = center || userLocation;
@@ -859,6 +907,11 @@ export function usePropertySearch(
       : null;
 
     const results: any[] = [];
+    const nearby: any[] = [];
+    const nearbyMaxRadius =
+      center && radius > 0
+        ? Math.min(25_000, Math.max(radius * 5, 12_000))
+        : 0;
 
     for (let i = 0; i < rawFilteredWithoutRadius.length; i++) {
       const prop = rawFilteredWithoutRadius[i];
@@ -878,6 +931,12 @@ export function usePropertySearch(
           selectedCityId === String(prop.city._id);
 
         if (distFromZone > radius && !isSameCityId) {
+          if (distFromZone <= nearbyMaxRadius) {
+            nearby.push({
+              ...prop,
+              _distanceMeters: distFromZone,
+            });
+          }
           continue;
         }
 
@@ -902,7 +961,7 @@ export function usePropertySearch(
       }
     }
 
-    // Sort results using pre-computed numeric fields
+    // Sort in-range results using pre-computed numeric fields
     if (filters.sortBy === 'price_asc') {
       results.sort((a, b) => (a._effectivePrice || Infinity) - (b._effectivePrice || Infinity));
     } else if (filters.sortBy === 'price_desc') {
@@ -916,7 +975,19 @@ export function usePropertySearch(
       results.sort((a, b) => (b._createdAtMs || 0) - (a._createdAtMs || 0));
     }
 
-    return results;
+    // Nearby out-of-range suggestions are always sorted closest-first (newest as tiebreaker)
+    if (nearby.length > 1) {
+      nearby.sort((a, b) => {
+        const distDiff = (a._distanceMeters ?? Infinity) - (b._distanceMeters ?? Infinity);
+        if (Math.abs(distDiff) > 50) return distDiff;
+        return (b._createdAtMs || 0) - (a._createdAtMs || 0);
+      });
+    }
+
+    return {
+      filteredProperties: results,
+      nearbyOutOfRangeProperties: nearby,
+    };
   }, [
     rawFilteredWithoutRadius,
     filters.searchCoords,
@@ -955,6 +1026,7 @@ export function usePropertySearch(
   return {
     // Data & Computed
     filteredProperties,
+    nearbyOutOfRangeProperties,
     rawFilteredWithoutRadius,
     catalogProperties,
     selectedProperty,

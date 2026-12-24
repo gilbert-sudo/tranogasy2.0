@@ -106,10 +106,9 @@ function estimateMarkerPixelBox(
   isSelected: boolean
 ): { width: number; height: number } {
   if (item.isCluster) {
-    const minPriceText = item.minPrice ? `dès ${formatCompactPrice(item.minPrice)}` : 'biens';
-    const countDigits = String(item.count).length;
-    const width = Math.max(106, Math.round(52 + countDigits * 7 + minPriceText.length * 7.6)) + 10;
-    return { width, height: 48 };
+    // Circular cluster bubble (56px / 64px / 74px) + outer halo ring & breathing room
+    const diameter = item.count >= 50 ? 90 : item.count >= 10 ? 80 : 72;
+    return { width: diameter, height: diameter };
   }
 
   const prop = item.property;
@@ -119,12 +118,12 @@ function estimateMarkerPixelBox(
   const hasTop = Boolean(prop?.topProperty);
 
   let width =
-    54 +
-    priceText.length * 7.8 +
-    (hasRooms ? 34 : 0) +
-    (hasTop ? 18 : 0) +
-    10;
-  let height = 46;
+    66 +
+    priceText.length * 9.0 +
+    (hasRooms ? 40 : 0) +
+    (hasTop ? 20 : 0) +
+    12;
+  let height = 56;
 
   // Highlighted/selected badge scales up by 1.15x
   if (isSelected) {
@@ -132,7 +131,7 @@ function estimateMarkerPixelBox(
     height = Math.round(height * 1.15) + 4;
   }
 
-  return { width: Math.max(96, Math.round(width)), height };
+  return { width: Math.max(114, Math.round(width)), height };
 }
 
 // Deterministic, mathematically guaranteed zero-overlap screen-space placement solver.
@@ -604,25 +603,25 @@ const PropertyBadgeMarker = memo(function PropertyBadgeMarker({
             : 'hover:scale-110 hover:-translate-y-1'
         }`}
       >
-        {/* High-Contrast Ultra-Rounded Price Pill */}
+        {/* High-Contrast Larger Clickable Price Pin */}
         <div
-          className={`relative flex items-center gap-1.5 px-3.5 py-2 rounded-full transition-all duration-200 ${
+          className={`relative flex items-center gap-2 px-4 py-2.5 rounded-2xl transition-all duration-200 ${
             isHighlighted
-              ? 'bg-brand-green text-white border-2 border-white ring-4 ring-brand-green/40 shadow-[0_12px_28px_rgba(0,0,0,0.45),0_4px_10px_rgba(124,189,30,0.45)]'
+              ? 'bg-brand-green text-white border-2 border-white ring-4 ring-brand-green/40 shadow-[0_14px_30px_rgba(0,0,0,0.45),0_4px_12px_rgba(124,189,30,0.5)]'
               : isSale
-              ? 'bg-zinc-900 text-white border-[1.5px] border-amber-400 ring-1 ring-black/30 shadow-[0_8px_20px_rgba(0,0,0,0.36),0_2px_6px_rgba(0,0,0,0.24)] group-hover:bg-zinc-950'
-              : 'bg-zinc-900 text-white border-[1.5px] border-white ring-1 ring-black/25 shadow-[0_8px_20px_rgba(0,0,0,0.36),0_2px_6px_rgba(0,0,0,0.24)] group-hover:bg-zinc-950 group-hover:border-brand-green group-hover:ring-brand-green/40'
+              ? 'bg-zinc-950 text-white border-2 border-amber-400 ring-2 ring-black/25 shadow-[0_10px_24px_rgba(0,0,0,0.4),0_2px_6px_rgba(0,0,0,0.28)] group-hover:bg-black'
+              : 'bg-zinc-950 text-white border-2 border-white ring-2 ring-black/20 shadow-[0_10px_24px_rgba(0,0,0,0.4),0_2px_6px_rgba(0,0,0,0.28)] group-hover:bg-black group-hover:border-brand-green group-hover:ring-brand-green/40'
           }`}
         >
           {property.topProperty && (
-            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
           )}
 
           {/* Crisp Bold Price Text */}
-          <span className="text-[13px] font-bold tracking-tight whitespace-nowrap leading-none">
+          <span className="text-[15px] font-extrabold tracking-tight whitespace-nowrap leading-none">
             {formattedPrice}{' '}
             <span
-              className={`text-[11px] font-medium ${
+              className={`text-xs font-semibold ${
                 isHighlighted ? 'text-white/90' : 'text-zinc-300'
               }`}
             >
@@ -633,7 +632,7 @@ const PropertyBadgeMarker = memo(function PropertyBadgeMarker({
           {/* High-Contrast Room Count Tag */}
           {property.rooms > 0 && (
             <span
-              className={`text-[11px] font-bold px-2 py-0.5 rounded-full leading-none ${
+              className={`text-xs font-extrabold px-2.5 py-1 rounded-full leading-none ${
                 isHighlighted
                   ? 'bg-zinc-950 text-white'
                   : isSale
@@ -646,14 +645,14 @@ const PropertyBadgeMarker = memo(function PropertyBadgeMarker({
           )}
         </div>
 
-        {/* Distinct Pointer Stem */}
+        {/* Distinct Map-Pin Pointer Stem */}
         <div
-          className={`w-2.5 h-2.5 rotate-45 -mt-1.5 border-r border-b transition-colors duration-200 shadow-xs ${
+          className={`w-3.5 h-3.5 rotate-45 -mt-2 border-r-2 border-b-2 transition-colors duration-200 shadow-xs ${
             isHighlighted
               ? 'bg-brand-green border-white'
               : isSale
-              ? 'bg-zinc-900 border-amber-400'
-              : 'bg-zinc-900 border-white group-hover:border-brand-green'
+              ? 'bg-zinc-950 border-amber-400'
+              : 'bg-zinc-950 border-white group-hover:border-brand-green'
           }`}
         />
       </div>
@@ -661,7 +660,7 @@ const PropertyBadgeMarker = memo(function PropertyBadgeMarker({
   );
 });
 
-// ── Memoized Spatial Cluster Marker ──
+// ── Memoized Spatial Cluster Marker (Unmistakable Circular Cluster Bubble with Halo) ──
 const PropertyClusterMarker = memo(function PropertyClusterMarker({
   cluster,
   onClusterClick,
@@ -678,58 +677,49 @@ const PropertyClusterMarker = memo(function PropertyClusterMarker({
     onClusterClick(cluster);
   }, [onClusterClick, cluster]);
 
-  // Size tier based on cluster density
-  const isLarge = cluster.count >= 20;
-  const isMedium = cluster.count >= 6 && cluster.count < 20;
+  // Size tier based on cluster density — generous circular tap/click targets
+  const isLarge = cluster.count >= 50;
+  const isMedium = cluster.count >= 10 && cluster.count < 50;
 
   return (
     <AdvancedMarker
       position={{ lat: cluster.lat, lng: cluster.lng }}
-      zIndex={cluster.count >= 20 ? 80 : cluster.count >= 6 ? 70 : 60}
+      zIndex={isLarge ? 85 : isMedium ? 75 : 65}
       onClick={handleClick}
     >
       <div
-        className="group relative flex flex-col items-center cursor-pointer transition-transform duration-200 ease-out hover:scale-110 active:scale-95 will-change-transform"
-        title={`${cluster.count} biens dans cette zone — Cliquer pour zoomer`}
-      >
-        {/* High-Contrast Cluster Capsule */}
-        <div
-          className={`flex items-center gap-2 rounded-full bg-white text-zinc-950 border-2 border-brand-green ring-3 ring-brand-green/25 shadow-[0_10px_24px_rgba(0,0,0,0.34),0_2px_6px_rgba(0,0,0,0.2)] transition-all group-hover:bg-zinc-950 group-hover:text-white ${
+        className={`group relative flex flex-col items-center justify-center rounded-full cursor-pointer select-none
+          bg-gradient-to-br from-brand-green to-emerald-600 text-white
+          border-[3px] border-white
+          ring-[6px] ring-brand-green/30
+          shadow-[0_12px_28px_rgba(22,163,74,0.42),0_4px_10px_rgba(0,0,0,0.28)]
+          transition-all duration-200 ease-out hover:scale-112 hover:ring-[8px] hover:ring-brand-green/45 active:scale-95 will-change-transform ${
             isLarge
-              ? 'p-1.5 pr-4'
+              ? 'w-[74px] h-[74px]'
               : isMedium
-              ? 'p-1.5 pr-3.5'
-              : 'p-1.5 pr-3'
+              ? 'w-16 h-16'
+              : 'w-14 h-14'
+          }`}
+        title={
+          formattedMinPrice
+            ? `${cluster.count} biens dans cette zone (dès ${formattedMinPrice} Ar) — Cliquer pour zoomer`
+            : `${cluster.count} biens dans cette zone — Cliquer pour zoomer`
+        }
+      >
+        <span
+          className={`font-extrabold tracking-tight leading-none ${
+            isLarge
+              ? 'text-[22px]'
+              : isMedium
+              ? 'text-xl'
+              : 'text-lg'
           }`}
         >
-          {/* Count Badge */}
-          <span
-            className={`flex items-center justify-center rounded-full bg-brand-green text-white font-bold leading-none shrink-0 shadow-xs ${
-              isLarge
-                ? 'h-7.5 min-w-7.5 px-2 text-xs'
-                : isMedium
-                ? 'h-7 min-w-7 px-2 text-xs'
-                : 'h-6.5 min-w-6.5 px-1.5 text-xs'
-            }`}
-          >
-            {cluster.count}
-          </span>
-
-          {/* Min Price or Label */}
-          <span className="text-xs sm:text-[13px] font-semibold tracking-tight whitespace-nowrap leading-none">
-            {formattedMinPrice ? (
-              <>
-                <span className="font-medium opacity-75">dès </span>
-                <strong className="font-bold">{formattedMinPrice}</strong>
-              </>
-            ) : (
-              <span>biens</span>
-            )}
-          </span>
-        </div>
-
-        {/* Pointer Stem */}
-        <div className="w-2.5 h-2.5 rotate-45 -mt-1.5 bg-white group-hover:bg-zinc-950 border-r-2 border-b-2 border-brand-green transition-colors" />
+          {cluster.count}
+        </span>
+        <span className="text-[10px] font-bold uppercase tracking-wider text-white/90 leading-none mt-1">
+          biens
+        </span>
       </div>
     </AdvancedMarker>
   );

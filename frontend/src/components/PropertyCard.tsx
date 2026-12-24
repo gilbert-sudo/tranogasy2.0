@@ -81,6 +81,7 @@ function extractSurfaceFromText(text?: string): number | null {
 
 interface PropertyProps {
   priority?: boolean;
+  distanceBadge?: string | null;
   property: {
     _id: string;
     title: string;
@@ -121,7 +122,7 @@ interface PropertyProps {
   };
 }
 
-function PropertyCardComponent({ property, priority = false }: PropertyProps) {
+function PropertyCardComponent({ property, priority = false, distanceBadge = null }: PropertyProps) {
   const router = useRouter();
   const user = useUserStore((state) => state.user);
   const isFavorite = useFavoriteStore((state) => Boolean(state.favorites[property._id]));
@@ -367,6 +368,14 @@ function PropertyCardComponent({ property, priority = false }: PropertyProps) {
               {formatPublicationDateTime(property.created_at, { compact: true })}
             </div>
           </div>
+
+          {/* Bottom-Left Distance Pill (used for nearby out-of-range suggestions — zero collision with +N bottom-right badge) */}
+          {distanceBadge && (
+            <div className="pointer-events-none absolute bottom-3 left-3 z-10 inline-flex items-center gap-1 rounded-full bg-zinc-950/75 px-2.5 py-0.5 text-[10px] font-semibold tracking-tight text-white backdrop-blur-md border border-white/20 shadow-[0_4px_12px_rgba(0,0,0,0.3)]">
+              <MapPin className="h-3 w-3 text-brand-green shrink-0" />
+              <span>{distanceBadge}</span>
+            </div>
+          )}
 
           {/* Top-Right Favorite Button (Airbnb-Style Placement — Zero Collision with +N Badge) */}
           <button 

@@ -1,20 +1,5 @@
 const MADA_OFFSET_MS = 3 * 3600 * 1000;
 
-const SHORT_MONTHS_FR = [
-  'janv.',
-  'févr.',
-  'mars',
-  'avr.',
-  'mai',
-  'juin',
-  'juil.',
-  'août',
-  'sept.',
-  'oct.',
-  'nov.',
-  'déc.',
-];
-
 const LONG_MONTHS_FR = [
   'janvier',
   'février',
@@ -42,8 +27,9 @@ function getMadaParts(date: Date) {
 }
 
 /**
- * Formats a property's publication date using its exact original Facebook
- * publication hour in Madagascar time (UTC+3), rather than vague relative buckets.
+ * Formats a property's publication date as a human-friendly relative age
+ * (Aujourd'hui, Hier, Il y a 2 jours, Il y a 1 semaine, Il y a 1 mois, ...)
+ * while always preserving the exact publication hour and minute in Madagascar time (UTC+3).
  */
 export function formatPublicationDateTime(
   dateString?: string | null,
@@ -58,37 +44,43 @@ export function formatPublicationDateTime(
   const target = getMadaParts(date);
   const now = new Date();
   const today = getMadaParts(now);
-  const yesterday = getMadaParts(new Date(now.getTime() - 86_400_000));
   const timePart = `${target.hour}:${target.minute}`;
+  const compact = Boolean(options?.compact);
 
-  const isToday =
-    target.year === today.year &&
-    target.monthIdx === today.monthIdx &&
-    target.day === today.day;
-  if (isToday) {
-    return `${options?.compact ? 'Auj.' : "Aujourd'hui"} à ${timePart}`;
+  // Calendar day difference in Madagascar time (UTC+3)
+  const todayUtcDay = Date.UTC(today.year, today.monthIdx, today.day);
+  const targetUtcDay = Date.UTC(target.year, target.monthIdx, target.day);
+  const diffDays = Math.round((todayUtcDay - targetUtcDay) / 86_400_000);
+
+  if (diffDays <= 0) {
+    return `${compact ? 'Auj.' : "Aujourd'hui"} à ${timePart}`;
   }
 
-  const isYesterday =
-    target.year === yesterday.year &&
-    target.monthIdx === yesterday.monthIdx &&
-    target.day === yesterday.day;
-  if (isYesterday) {
+  if (diffDays === 1) {
     return `Hier à ${timePart}`;
   }
 
-  if (target.year === today.year) {
-    return `${target.day} ${SHORT_MONTHS_FR[target.monthIdx]} à ${timePart}`;
+  if (diffDays < 7) {
+    return compact
+      ? `Il y a ${diffDays}j à ${timePart}`
+      : `Il y a ${diffDays} jours à ${timePart}`;
   }
 
-  if (options?.compact) {
-    const mm = String(target.monthIdx + 1).padStart(2, '0');
-    const dd = String(target.day).padStart(2, '0');
-    const yy = String(target.year).slice(-2);
-    return `${dd}/${mm}/${yy} à ${timePart}`;
+  if (diffDays < 28) {
+    const weeks = Math.floor(diffDays / 7);
+    if (compact) {
+      return `Il y a ${weeks} sem. à ${timePart}`;
+    }
+    return `Il y a ${weeks} ${weeks > 1 ? 'semaines' : 'semaine'} à ${timePart}`;
   }
 
-  return `${target.day} ${SHORT_MONTHS_FR[target.monthIdx]} ${target.year} à ${timePart}`;
+  if (diffDays < 365) {
+    const months = Math.min(11, Math.max(1, Math.floor(diffDays / 30)));
+    return `Il y a ${months} mois à ${timePart}`;
+  }
+
+  const years = Math.floor(diffDays / 365);
+  return `Il y a ${years} ${years > 1 ? 'ans' : 'an'} à ${timePart}`;
 }
 
 /**

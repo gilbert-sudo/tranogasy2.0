@@ -14,10 +14,12 @@ import {
   Eye,
   Compass,
   Navigation,
+  ArrowRight,
 } from 'lucide-react';
 import {
   usePropertySearch,
   getPropertyMapCoords,
+  formatDistanceLabel,
 } from '@/hooks/usePropertySearch';
 import {
   OfferTypeFilter,
@@ -54,22 +56,40 @@ const SORT_OPTIONS: { id: SearchSortBy; label: string }[] = [
 ];
 
 const CARDS_BATCH_SIZE = 25;
+const NEARBY_BATCH_SIZE = 15;
+
+export interface SearchSeoContext {
+  routeKey: string;
+  heading: string;
+  subtitle?: string | null;
+  initialFilters: Partial<SearchFilters>;
+  initialCenter?: { lat: number; lng: number } | null;
+  initialZoom?: number | null;
+}
 
 interface SearchEngineShellProps {
   initialSnapshot?: MapIndexPayload | null;
+  seoContext?: SearchSeoContext | null;
+  footerSlot?: React.ReactNode;
 }
 
 export default function SearchEngineShell({
   initialSnapshot = null,
+  seoContext = null,
+  footerSlot = null,
 }: SearchEngineShellProps) {
   const searchParams = useSearchParams();
   const initializedFromUrlRef = useRef(false);
+  const appliedSeoRouteKeyRef = useRef<string | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const nearbyLoadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [visibleCount, setVisibleCount] = useState(CARDS_BATCH_SIZE);
+  const [nearbyVisibleCount, setNearbyVisibleCount] = useState(NEARBY_BATCH_SIZE);
   const [zoneFocusNonce, setZoneFocusNonce] = useState(0);
 
   const {
     filteredProperties,
+    nearbyOutOfRangeProperties,
     rawFilteredWithoutRadius,
     priceStats,
     activeFiltersCount,
@@ -99,11 +119,41 @@ export default function SearchEngineShell({
     setMapZoom,
     setMapTypeId,
     locateUserAndCenter,
-  } = usePropertySearch(initialSnapshot, DEFAULT_MARKET.slug);
+  } = usePropertySearch(
+    initialSnapshot,
+    DEFAULT_MARKET.slug,
+    seoContext?.initialFilters ?? null,
+    seoContext?.routeKey,
+  );
 
-  // Reset progressive list window when filters or viewMode change
+  // Sync map focus & default list mode when arriving on a programmatic SEO route (/immobilier/...)
+  useEffect(() => {
+    if (!seoContext?.routeKey) return;
+    if (appliedSeoRouteKeyRef.current === seoContext.routeKey) return;
+    appliedSeoRouteKeyRef.current = seoContext.routeKey;
+    setSelectedPropertyId(null);
+    if (seoContext.initialCenter) {
+      setMapCenter(seoContext.initialCenter);
+    }
+    if (seoContext.initialZoom) {
+      setMapZoom(seoContext.initialZoom);
+    }
+    if (!searchParams.get('mode')) {
+      setViewMode('list');
+    }
+  }, [
+    seoContext,
+    searchParams,
+    setSelectedPropertyId,
+    setMapCenter,
+    setMapZoom,
+    setViewMode,
+  ]);
+
+  // Reset progressive list windows when filters or viewMode change
   useEffect(() => {
     setVisibleCount(CARDS_BATCH_SIZE);
+    setNearbyVisibleCount(NEARBY_BATCH_SIZE);
   }, [filters, viewMode]);
 
   // Progressive infinite-scroll batching for 'split' and 'list' modes
@@ -128,18 +178,71 @@ export default function SearchEngineShell({
     return () => observer.disconnect();
   }, [viewMode, visibleCount, filteredProperties.length]);
 
+  // Progressive infinite-scroll batching for nearby out-of-range suggestions
+  useEffect(() => {
+    if (viewMode !== 'split' && viewMode !== 'list') return;
+    if (visibleCount < filteredProperties.length) return;
+    if (nearbyVisibleCount >= nearbyOutOfRangeProperties.length) return;
+    const sentinel = nearbyLoadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setNearbyVisibleCount((prev) =>
+            Math.min(nearbyOutOfRangeProperties.length, prev + NEARBY_BATCH_SIZE)
+          );
+        }
+      },
+      { rootMargin: '450px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [viewMode, visibleCount, filteredProperties.length, nearbyVisibleCount, nearbyOutOfRangeProperties.length]);
+
   // Freeze background map/card canvas while the filter modal is open so sliding/clicking filters never triggers 200+ marker or card DOM re-renders behind the backdrop
   const committedCanvasPropertiesRef = useRef<any[]>(filteredProperties);
+  const committedNearbyPropertiesRef = useRef<any[]>(nearbyOutOfRangeProperties);
   if (!isFilterModalOpen) {
     committedCanvasPropertiesRef.current = filteredProperties;
+    committedNearbyPropertiesRef.current = nearbyOutOfRangeProperties;
   }
   const canvasProperties = isFilterModalOpen
     ? committedCanvasPropertiesRef.current
     : filteredProperties;
+  const canvasNearbyProperties = isFilterModalOpen
+    ? committedNearbyPropertiesRef.current
+    : nearbyOutOfRangeProperties;
 
   const visibleGridProperties = useMemo(() => {
     return canvasProperties.slice(0, visibleCount);
   }, [canvasProperties, visibleCount]);
+
+  const visibleNearbyProperties = useMemo(() => {
+    return canvasNearbyProperties.slice(0, nearbyVisibleCount);
+  }, [canvasNearbyProperties, nearbyVisibleCount]);
+
+  const nextExpandRadius = useMemo(
+    () => (filters.searchCoords && filters.searchRadius > 0 ? getNextSearchRadius(filters.searchRadius) : null),
+    [filters.searchCoords, filters.searchRadius]
+  );
+
+  const nextExpandRadiusExtraCount = useMemo(() => {
+    if (nextExpandRadius === null || canvasNearbyProperties.length === 0) return 0;
+    if (nextExpandRadius === 0) {
+      return Math.max(0, rawFilteredWithoutRadius.length - filteredProperties.length);
+    }
+    let count = 0;
+    for (let i = 0; i < canvasNearbyProperties.length; i++) {
+      if ((canvasNearbyProperties[i]._distanceMeters ?? Infinity) <= nextExpandRadius) {
+        count++;
+      } else {
+        break; // sorted ascending by distance
+      }
+    }
+    return count;
+  }, [nextExpandRadius, canvasNearbyProperties, rawFilteredWithoutRadius.length, filteredProperties.length]);
 
   const handleOpenFilterModal = useCallback(() => {
     setIsFilterModalOpen(true);
@@ -228,16 +331,44 @@ export default function SearchEngineShell({
 
   const handleFocusPropertyOnMap = useCallback(
     (propertyId: string) => {
-      const idx = filteredProperties.findIndex((p) => p._id === propertyId);
-      const target = idx >= 0 ? filteredProperties[idx] : null;
+      const target =
+        filteredProperties.find((p) => p._id === propertyId) ||
+        nearbyOutOfRangeProperties.find((p) => p._id === propertyId) ||
+        null;
       if (target) {
+        // If focusing a nearby out-of-range property, expand the search radius so its pin is visible on the map
+        if (
+          filters.searchCoords &&
+          filters.searchRadius > 0 &&
+          typeof target._distanceMeters === 'number' &&
+          target._distanceMeters > filters.searchRadius
+        ) {
+          let expandedRadius: number | null = filters.searchRadius;
+          while (
+            expandedRadius !== null &&
+            expandedRadius > 0 &&
+            expandedRadius < target._distanceMeters
+          ) {
+            expandedRadius = getNextSearchRadius(expandedRadius);
+          }
+          setFilter('searchRadius', expandedRadius ?? 0);
+        }
         const coords = target._mapCoords || getPropertyMapCoords(target);
         setSelectedPropertyId(propertyId);
         setMapCenter(coords);
         setMapZoom(16);
       }
     },
-    [filteredProperties, setSelectedPropertyId, setMapCenter, setMapZoom]
+    [
+      filteredProperties,
+      nearbyOutOfRangeProperties,
+      filters.searchCoords,
+      filters.searchRadius,
+      setFilter,
+      setSelectedPropertyId,
+      setMapCenter,
+      setMapZoom,
+    ]
   );
 
   const handleLocationZoneSelected = useCallback(
@@ -269,6 +400,174 @@ export default function SearchEngineShell({
     setSelectedPropertyId(null);
     setZoneFocusNonce((n) => n + 1);
   }, [setSelectedPropertyId]);
+
+  const showNearbyOutOfRange =
+    Boolean(filters.searchCoords && filters.searchRadius > 0) &&
+    canvasNearbyProperties.length > 0 &&
+    (filteredProperties.length === 0 || visibleCount >= filteredProperties.length);
+
+  const renderNearbyOutOfRangeSection = (variant: 'list' | 'split') => {
+    if (!showNearbyOutOfRange) return null;
+
+    const currentRadiusLabel = formatRadiusLabel(filters.searchRadius);
+    const placeLabel = filters.searchPlaceName || 'votre zone';
+    const isZeroInRange = filteredProperties.length === 0;
+
+    return (
+      <section className={isZeroInRange ? 'mt-6' : 'mt-12 sm:mt-16'}>
+        {/* Borderless Editorial Section Header — pure typography & whitespace directly on canvas */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5 sm:mb-6">
+          <div className="min-w-0">
+            <p className="font-outfit text-xs font-medium text-brand-green tracking-wide mb-1">
+              Au-delà de {currentRadiusLabel} · {canvasNearbyProperties.length}{' '}
+              {canvasNearbyProperties.length > 1 ? 'biens à proximité' : 'bien à proximité'}
+            </p>
+            <h2 className="font-outfit text-xl sm:text-[22px] font-semibold text-zinc-900 dark:text-white tracking-tight leading-snug">
+              Continuez d&apos;explorer autour de{' '}
+              <span className="font-normal text-zinc-500 dark:text-zinc-400">
+                {placeLabel}
+              </span>
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-4 shrink-0 sm:pb-0.5">
+            {nextExpandRadius !== null && nextExpandRadius > 0 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleChangeSearchRadius(nextExpandRadius)}
+                  className="group/exp inline-flex items-center gap-1.5 font-outfit text-sm font-semibold text-zinc-900 dark:text-white hover:text-brand-green dark:hover:text-brand-green transition-colors cursor-pointer"
+                >
+                  <span>
+                    Élargir à {formatRadiusLabel(nextExpandRadius)}
+                    {nextExpandRadiusExtraCount > 0 && (
+                      <span className="font-normal text-zinc-500 dark:text-zinc-400 ml-1">
+                        (+{nextExpandRadiusExtraCount})
+                      </span>
+                    )}
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-brand-green transition-transform duration-200 group-hover/exp:translate-x-0.5" />
+                </button>
+                <span className="text-zinc-300 dark:text-zinc-700 select-none">·</span>
+                <button
+                  type="button"
+                  onClick={() => handleChangeSearchRadius(0)}
+                  className="font-outfit text-sm font-normal text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  Tout voir
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleChangeSearchRadius(0)}
+                className="group/exp inline-flex items-center gap-1.5 font-outfit text-sm font-semibold text-zinc-900 dark:text-white hover:text-brand-green dark:hover:text-brand-green transition-colors cursor-pointer"
+              >
+                <span>Voir toute la carte</span>
+                <ArrowRight className="w-4 h-4 text-brand-green transition-transform duration-200 group-hover/exp:translate-x-0.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Nearby Property Cards Grid */}
+        <div
+          className={
+            variant === 'split'
+              ? 'grid grid-cols-1 sm:grid-cols-2 gap-5'
+              : 'grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[2100px]:grid-cols-6'
+          }
+        >
+          {visibleNearbyProperties.map((property) => {
+            const distText = formatDistanceLabel(property._distanceMeters);
+            const isSelected = selectedPropertyId === property._id;
+            return (
+              <div
+                key={`nearby-${property._id}`}
+                onMouseEnter={
+                  variant === 'split'
+                    ? () => setHoveredPropertyId(property._id)
+                    : undefined
+                }
+                onMouseLeave={
+                  variant === 'split'
+                    ? () => setHoveredPropertyId(null)
+                    : undefined
+                }
+                style={{ contentVisibility: 'auto', containIntrinsicSize: '0 340px' }}
+                className={`relative group rounded-[1.5rem] transition-all duration-300 ${
+                  variant === 'split' && isSelected
+                    ? 'ring-2 ring-brand-green ring-offset-2 dark:ring-offset-zinc-950'
+                    : ''
+                }`}
+              >
+                <PropertyCard
+                  property={property}
+                  distanceBadge={distText ? `à ${distText}` : null}
+                />
+                {variant === 'split' ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleFocusPropertyOnMap(property._id);
+                    }}
+                    className="hidden lg:flex items-center gap-1.5 absolute top-3.5 right-20 xl:right-24 z-10
+                      px-3 py-1 rounded-full
+                      bg-zinc-950/80 hover:bg-zinc-950 text-white
+                      border border-white/20 backdrop-blur-md
+                      font-outfit font-light text-[11px] tracking-wide
+                      shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <Navigation className="w-3 h-3 text-brand-green" />
+                    <span>Localiser</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleFocusPropertyOnMap(property._id);
+                      setViewMode('map');
+                    }}
+                    className="opacity-0 group-hover:opacity-100 flex items-center gap-1.5 absolute top-3.5 right-20 xl:right-24 z-10
+                      px-3 py-1 rounded-full
+                      bg-zinc-950/80 hover:bg-zinc-950 text-white
+                      border border-white/20 backdrop-blur-md
+                      font-outfit font-light text-[11px] tracking-wide
+                      shadow-lg hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <MapIcon className="w-3 h-3 text-brand-green" />
+                    <span>Voir sur la carte</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Progressive Load More for Nearby Suggestions */}
+        {nearbyVisibleCount < canvasNearbyProperties.length && (
+          <div
+            ref={nearbyLoadMoreSentinelRef}
+            className="flex justify-center py-8"
+          >
+            <button
+              type="button"
+              onClick={() =>
+                setNearbyVisibleCount((prev) =>
+                  Math.min(canvasNearbyProperties.length, prev + NEARBY_BATCH_SIZE)
+                )
+              }
+              className="min-h-[44px] px-7 py-3 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200 font-outfit font-medium text-xs sm:text-sm tracking-wide shadow-xs hover:border-brand-green transition-all cursor-pointer"
+            >
+              Afficher plus de biens à proximité ({canvasNearbyProperties.length - nearbyVisibleCount} restants)
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  };
 
   return (
     <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={['places']}>
@@ -425,22 +724,41 @@ export default function SearchEngineShell({
 
                 {/* Cards Grid */}
                 {filteredProperties.length === 0 ? (
-                  <div className="rounded-[2.5rem] p-10 text-center bg-white dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-white/10 my-6">
-                    <Radar className="w-10 h-10 text-brand-green mx-auto mb-3 stroke-[1.5]" />
-                    <h3 className="font-outfit font-medium text-lg text-zinc-900 dark:text-white mb-1">
-                      Aucun résultat ne correspond à ces filtres
-                    </h3>
-                    <p className="font-outfit font-light text-sm text-zinc-500 dark:text-zinc-400 mb-6">
-                      Modifiez vos critères ou élargissez la zone géographique sur la carte.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={resetFilters}
-                      className="px-7 py-3.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 font-outfit font-light text-sm hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                    >
-                      Réinitialiser les filtres
-                    </button>
-                  </div>
+                  showNearbyOutOfRange ? (
+                    <div className="py-2 mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="font-outfit text-sm text-zinc-500 dark:text-zinc-400">
+                        Aucun bien dans un rayon de{' '}
+                        <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                          {formatRadiusLabel(filters.searchRadius)}
+                        </span>
+                        .
+                      </p>
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="font-outfit text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-white underline underline-offset-4 transition-colors cursor-pointer"
+                      >
+                        Réinitialiser les filtres
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-[2.5rem] p-10 text-center bg-white dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-white/10 my-6">
+                      <Radar className="w-10 h-10 text-brand-green mx-auto mb-3 stroke-[1.5]" />
+                      <h3 className="font-outfit font-medium text-lg text-zinc-900 dark:text-white mb-1">
+                        Aucun résultat ne correspond à ces filtres
+                      </h3>
+                      <p className="font-outfit font-light text-sm text-zinc-500 dark:text-zinc-400 mb-6">
+                        Modifiez vos critères ou élargissez la zone géographique sur la carte.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="px-7 py-3.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 font-outfit font-light text-sm hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                      >
+                        Réinitialiser les filtres
+                      </button>
+                    </div>
+                  )
                 ) : (
                   <>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -501,6 +819,8 @@ export default function SearchEngineShell({
                     )}
                   </>
                 )}
+
+                {renderNearbyOutOfRangeSection('split')}
               </div>
 
               {/* Right Interactive Map Pane (Desktop lg+) */}
@@ -541,44 +861,87 @@ export default function SearchEngineShell({
             {/* List Header & Sort Bar - Space Optimized & Compact */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 pb-3 sm:pb-4 mb-4 sm:mb-6 border-b border-zinc-200/70 dark:border-white/10">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-outfit font-medium text-lg sm:text-xl text-zinc-900 dark:text-white tracking-tight">
-                    {filteredProperties.length}{' '}
-                    <span className="font-light text-zinc-500 dark:text-zinc-400">
-                      {filteredProperties.length > 1
-                        ? 'propriétés disponibles'
-                        : 'propriété disponible'}
-                    </span>
-                  </h1>
-                  {activeFiltersCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={resetFilters}
-                      className="flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-outfit font-medium text-xs sm:text-sm hover:bg-zinc-300/70 dark:hover:bg-zinc-700 transition-all cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Réinitialiser ({activeFiltersCount})</span>
-                    </button>
-                  )}
-                </div>
-                {filters.searchCoords && filters.searchRadius > 0 ? (
-                  <p className="font-outfit font-light text-xs text-brand-green mt-0.5">
-                    Dans un rayon de{' '}
-                    {filters.searchRadius >= 1000
-                      ? `${(filters.searchRadius / 1000).toFixed(1)} km`
-                      : `${filters.searchRadius} m`}{' '}
-                    autour de {filters.searchPlaceName || 'votre point radar'}
-                  </p>
-                ) : (
-                  <p className="hidden sm:block font-outfit font-light text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Grand Antananarivo • Annonces fraîches vérifiées en temps réel
-                  </p>
-                )}
+                {(() => {
+                  const isInitialSeoView = Boolean(
+                    seoContext?.heading &&
+                      !filters.searchCoords &&
+                      filters.type === (seoContext.initialFilters.type ?? 'rent') &&
+                      filters.houseType === (seoContext.initialFilters.houseType ?? 'all') &&
+                      filters.query.trim().toLowerCase() ===
+                        String(seoContext.initialFilters.query || '').trim().toLowerCase()
+                  );
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                        {isInitialSeoView && seoContext ? (
+                          <>
+                            <h1 className="font-outfit font-semibold text-lg sm:text-xl text-zinc-900 dark:text-white tracking-tight">
+                              {seoContext.heading}
+                            </h1>
+                            <span className="font-outfit font-light text-sm sm:text-base text-zinc-500 dark:text-zinc-400">
+                              · {filteredProperties.length}{' '}
+                              {filteredProperties.length > 1 ? 'biens' : 'bien'}
+                            </span>
+                          </>
+                        ) : (
+                          <h1 className="font-outfit font-medium text-lg sm:text-xl text-zinc-900 dark:text-white tracking-tight">
+                            {filteredProperties.length}{' '}
+                            <span className="font-light text-zinc-500 dark:text-zinc-400">
+                              {filteredProperties.length > 1
+                                ? 'propriétés disponibles'
+                                : 'propriété disponible'}
+                            </span>
+                          </h1>
+                        )}
+                        {activeFiltersCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={resetFilters}
+                            className="flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 font-outfit font-medium text-xs sm:text-sm hover:bg-zinc-300/70 dark:hover:bg-zinc-700 transition-all cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Réinitialiser ({activeFiltersCount})</span>
+                          </button>
+                        )}
+                      </div>
+                      {filters.searchCoords && filters.searchRadius > 0 ? (
+                        <p className="font-outfit font-light text-xs text-brand-green mt-0.5">
+                          Dans un rayon de{' '}
+                          {filters.searchRadius >= 1000
+                            ? `${(filters.searchRadius / 1000).toFixed(1)} km`
+                            : `${filters.searchRadius} m`}{' '}
+                          autour de {filters.searchPlaceName || 'votre point radar'}
+                          {canvasNearbyProperties.length > 0 && (
+                            <span className="text-zinc-500 dark:text-zinc-400">
+                              {' '}• +{canvasNearbyProperties.length} à proximité hors rayon
+                            </span>
+                          )}
+                        </p>
+                      ) : isInitialSeoView && seoContext?.subtitle ? (
+                        <p className="font-outfit font-light text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          {seoContext.subtitle}
+                        </p>
+                      ) : (
+                        <p className="hidden sm:block font-outfit font-light text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          Grand Antananarivo • Annonces fraîches vérifiées en temps réel
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
-              {/* Sort Selector Pills */}
+              {/* Sort Selector Pills + Prominent Map CTA */}
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-                <div className="hidden sm:flex items-center gap-1 text-xs font-outfit font-light text-zinc-400 mr-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('map')}
+                  className="inline-flex items-center gap-2 min-h-[42px] px-4.5 py-2.5 rounded-full bg-brand-green text-white font-outfit text-sm font-semibold shadow-[0_6px_18px_rgba(124,189,30,0.32)] hover:brightness-105 active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <MapIcon className="w-4 h-4 stroke-[2.2]" />
+                  <span>Voir sur la carte</span>
+                </button>
+                <div className="hidden sm:flex items-center gap-1 text-xs font-outfit font-light text-zinc-400 ml-1 mr-1 shrink-0">
                   <ArrowUpDown className="w-3.5 h-3.5" />
                   <span>Trier :</span>
                 </div>
@@ -604,33 +967,52 @@ export default function SearchEngineShell({
 
             {/* Bento Grid or Empty State */}
             {filteredProperties.length === 0 ? (
-              <div className="max-w-lg mx-auto my-12 rounded-[2.75rem] p-8 sm:p-12 text-center bg-white dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-white/10 shadow-[0_20px_60px_rgba(0,0,0,0.06)]">
-                <div className="w-16 h-16 rounded-full bg-brand-green/15 text-brand-green flex items-center justify-center mx-auto mb-5">
-                  <Sparkles className="w-8 h-8 stroke-[1.6]" />
-                </div>
-                <h2 className="font-outfit font-medium text-xl text-zinc-900 dark:text-white mb-2">
-                  Aucun bien trouvé pour ces critères
-                </h2>
-                <p className="font-outfit font-light text-sm text-zinc-500 dark:text-zinc-400 mb-7">
-                  Essayez de modifier votre fourchette de budget, de réduire le nombre d&apos;équipements exigés ou de repasser sur la carte interactive.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
+              showNearbyOutOfRange ? (
+                <div className="py-2 mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="font-outfit text-sm text-zinc-500 dark:text-zinc-400">
+                    Aucun bien exactement dans un rayon de{' '}
+                    <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                      {formatRadiusLabel(filters.searchRadius)}
+                    </span>{' '}
+                    autour de {filters.searchPlaceName || 'votre zone'}.
+                  </p>
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="px-7 py-3.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 font-outfit font-light text-sm hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                    className="font-outfit text-sm font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-white underline underline-offset-4 transition-colors cursor-pointer"
                   >
-                    Réinitialiser tous les filtres
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('map')}
-                    className="px-7 py-3.5 rounded-full bg-brand-green text-white font-outfit font-light text-sm shadow-[0_8px_24px_rgba(114,193,70,0.3)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                  >
-                    Ouvrir la Carte
+                    Réinitialiser les filtres
                   </button>
                 </div>
-              </div>
+              ) : (
+                <div className="max-w-lg mx-auto my-12 rounded-[2.75rem] p-8 sm:p-12 text-center bg-white dark:bg-zinc-900/80 border border-zinc-200/80 dark:border-white/10 shadow-[0_20px_60px_rgba(0,0,0,0.06)]">
+                  <div className="w-16 h-16 rounded-full bg-brand-green/15 text-brand-green flex items-center justify-center mx-auto mb-5">
+                    <Sparkles className="w-8 h-8 stroke-[1.6]" />
+                  </div>
+                  <h2 className="font-outfit font-medium text-xl text-zinc-900 dark:text-white mb-2">
+                    Aucun bien trouvé pour ces critères
+                  </h2>
+                  <p className="font-outfit font-light text-sm text-zinc-500 dark:text-zinc-400 mb-7">
+                    Essayez de modifier votre fourchette de budget, de réduire le nombre d&apos;équipements exigés ou de repasser sur la carte interactive.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="px-7 py-3.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 font-outfit font-light text-sm hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                    >
+                      Réinitialiser tous les filtres
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('map')}
+                      className="px-7 py-3.5 rounded-full bg-brand-green text-white font-outfit font-light text-sm shadow-[0_8px_24px_rgba(114,193,70,0.3)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                    >
+                      Ouvrir la Carte
+                    </button>
+                  </div>
+                </div>
+              )
             ) : (
               <>
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[2100px]:grid-cols-6">
@@ -682,6 +1064,14 @@ export default function SearchEngineShell({
                   </div>
                 )}
               </>
+            )}
+
+            {renderNearbyOutOfRangeSection('list')}
+
+            {footerSlot && (
+              <div className="mt-16 sm:mt-20">
+                {footerSlot}
+              </div>
             )}
           </div>
         )}

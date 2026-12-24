@@ -210,41 +210,9 @@ function SearchFloatingBottomHudComponent({
           }`}
         />
 
-        {/* ── RIGHT: Single-Row View Mode Switcher (Equal 3-col grid on mobile, auto flex on sm+) ── */}
+        {/* ── RIGHT: Single-Row View Mode Switcher (Liste prioritized first, Carte prominent second) ── */}
         <div className="flex-1 grid grid-cols-3 sm:flex sm:flex-initial items-center gap-1 sm:gap-1.5 min-w-0">
-          {/* 1. Carte */}
-          <button
-            type="button"
-            onClick={() => onSetViewMode('map')}
-            className={`flex items-center justify-center gap-1.5 h-12 px-2 sm:px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer min-w-0 ${
-              viewMode === 'map'
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
-                : isFeedMode
-                ? 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <MapIcon className="w-4.5 h-4.5 stroke-[2] shrink-0" />
-            <span className="truncate">Carte</span>
-          </button>
-
-          {/* 2. Split (Desktop Only) */}
-          <button
-            type="button"
-            onClick={() => onSetViewMode('split')}
-            className={`hidden lg:flex items-center justify-center gap-1.5 h-12 px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer ${
-              viewMode === 'split'
-                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
-                : isFeedMode
-                ? 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <Columns2 className="w-4.5 h-4.5 stroke-[2] shrink-0" />
-            <span>Split</span>
-          </button>
-
-          {/* 3. Liste */}
+          {/* 1. Liste (Primary Default View) */}
           <button
             type="button"
             onClick={() => onSetViewMode('list')}
@@ -258,6 +226,38 @@ function SearchFloatingBottomHudComponent({
           >
             <LayoutGrid className="w-4.5 h-4.5 stroke-[2] shrink-0" />
             <span className="truncate">Liste</span>
+          </button>
+
+          {/* 2. Carte (Prominent Map Option) */}
+          <button
+            type="button"
+            onClick={() => onSetViewMode('map')}
+            className={`flex items-center justify-center gap-1.5 h-12 px-2 sm:px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer min-w-0 ${
+              viewMode === 'map'
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                : isFeedMode
+                ? 'text-zinc-200 hover:bg-white/10 hover:text-white'
+                : 'bg-brand-green/12 text-brand-green border border-brand-green/30 font-semibold hover:bg-brand-green/20'
+            }`}
+          >
+            <MapIcon className="w-4.5 h-4.5 stroke-[2] shrink-0" />
+            <span className="truncate">Carte</span>
+          </button>
+
+          {/* 3. Split (Desktop Only) */}
+          <button
+            type="button"
+            onClick={() => onSetViewMode('split')}
+            className={`hidden lg:flex items-center justify-center gap-1.5 h-12 px-4.5 rounded-full text-sm font-medium tracking-wide transition-all duration-200 active:scale-95 cursor-pointer ${
+              viewMode === 'split'
+                ? 'bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 font-semibold shadow-sm'
+                : isFeedMode
+                ? 'text-zinc-200 hover:bg-white/10 hover:text-white'
+                : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Columns2 className="w-4.5 h-4.5 stroke-[2] shrink-0" />
+            <span>Split</span>
           </button>
 
           {/* 4. Mode Immersif / TranoFeed (TikTok Mode) */}

@@ -178,7 +178,7 @@ interface SearchStoreState {
 
 export const useSearchStore = create<SearchStoreState>((set) => ({
   filters: { ...INITIAL_SEARCH_FILTERS },
-  viewMode: 'map',
+  viewMode: 'list',
   mobileSheetSnap: 'peek',
   isFilterModalOpen: false,
   isDisplayModeModalOpen: false,
