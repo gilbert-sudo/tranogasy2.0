@@ -14,7 +14,9 @@ export const SITE_NAME = 'TranoGasy';
 export const SITE_LOCALE = 'fr_MG';
 
 const SERVER_API_BASE = (
-  process.env.NEXT_PUBLIC_API_URL || 'https://api.tranogasy.mg/api'
+  process.env.INTERNAL_API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  'https://api.tranogasy.mg/api'
 ).replace(/\/$/, '');
 
 const IS_STATIC_MOBILE_EXPORT = process.env.CAP_STATIC_EXPORT === '1';

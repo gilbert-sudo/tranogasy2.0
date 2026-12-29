@@ -13,14 +13,36 @@ services:
     ports:
       - "127.0.0.1:3001:3001"
 
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: tranogasy-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    env_file:
+      - ../frontend/.env.server
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: "0.0.0.0"
+      INTERNAL_API_URL: http://backend:3001/api
+      NEXT_PUBLIC_API_URL: https://api.tranogasy.mg/api
+    ports:
+      - "127.0.0.1:3000:3000"
+
   caddy:
     image: caddy:2-alpine
     container_name: tranogasy-caddy
     restart: unless-stopped
     depends_on:
       - backend
+      - frontend
     environment:
-      API_DOMAIN: ${API_DOMAIN:-localhost}
+      API_DOMAIN: ${API_DOMAIN:-api.tranogasy.mg}
+      APEX_DOMAIN: ${APEX_DOMAIN:-tranogasy.mg}
+      WEB_DOMAIN: ${WEB_DOMAIN:-www.tranogasy.mg}
     ports:
       - "80:80"
       - "443:443"

@@ -79,6 +79,7 @@ export default function SeoDirectoryFooter({
           <div className="flex flex-wrap gap-2.5">
             <Link
               href="/immobilier"
+              prefetch={false}
               className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 px-4 py-2 text-xs font-bold hover:opacity-90 transition-opacity"
             >
               <Compass className="h-3.5 w-3.5 text-brand-green" />
@@ -87,12 +88,14 @@ export default function SeoDirectoryFooter({
             </Link>
             <Link
               href="/search"
+              prefetch={false}
               className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 px-4 py-2 text-xs font-bold hover:border-brand-green transition-colors"
             >
               Carte Interactive
             </Link>
             <Link
               href="/create-listing"
+              prefetch={false}
               className="inline-flex items-center gap-1.5 rounded-full border border-brand-green/40 bg-brand-green/10 text-brand-green px-4 py-2 text-xs font-bold hover:bg-brand-green/15 transition-colors"
             >
               Publier une annonce
@@ -110,32 +113,32 @@ export default function SeoDirectoryFooter({
             </h3>
             <ul className="space-y-2 text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">
               <li>
-                <Link href="/immobilier/location" className="hover:text-brand-green transition-colors font-medium">
+                <Link href="/immobilier/location" prefetch={false} className="hover:text-brand-green transition-colors font-medium">
                   Toutes les locations (Trano ahofa)
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/location/maison" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/location/maison" prefetch={false} className="hover:text-brand-green transition-colors">
                   Location Maison Madagascar
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/location/appartement" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/location/appartement" prefetch={false} className="hover:text-brand-green transition-colors">
                   Location Appartement & Studio
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/location/villa" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/location/villa" prefetch={false} className="hover:text-brand-green transition-colors">
                   Location Villa & Standing
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/location/bureau" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/location/bureau" prefetch={false} className="hover:text-brand-green transition-colors">
                   Location Bureau & Open-Space
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/location/tsena" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/location/tsena" prefetch={false} className="hover:text-brand-green transition-colors">
                   Location Tsena, Box & Commerce
                 </Link>
               </li>
@@ -150,32 +153,32 @@ export default function SeoDirectoryFooter({
             </h3>
             <ul className="space-y-2 text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">
               <li>
-                <Link href="/immobilier/vente" className="hover:text-brand-green transition-colors font-medium">
+                <Link href="/immobilier/vente" prefetch={false} className="hover:text-brand-green transition-colors font-medium">
                   Tous les biens à vendre (Trano amidy)
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/vente/maison" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/vente/maison" prefetch={false} className="hover:text-brand-green transition-colors">
                   Vente Maison Madagascar
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/vente/villa" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/vente/villa" prefetch={false} className="hover:text-brand-green transition-colors">
                   Vente Villa Antananarivo
                 </Link>
               </li>
               <li>
-                <Link href="/immobilier/vente/appartement" className="hover:text-brand-green transition-colors">
+                <Link href="/immobilier/vente/appartement" prefetch={false} className="hover:text-brand-green transition-colors">
                   Vente Appartement Madagascar
                 </Link>
               </li>
               <li>
-                <Link href="/explore" className="hover:text-brand-green transition-colors">
+                <Link href="/explore" prefetch={false} className="hover:text-brand-green transition-colors">
                   TranoFeed — Découverte Immersive
                 </Link>
               </li>
               <li>
-                <Link href="/pricing" className="hover:text-brand-green transition-colors">
+                <Link href="/pricing" prefetch={false} className="hover:text-brand-green transition-colors">
                   Tarifs & Accès Contacts Directs
                 </Link>
               </li>
@@ -191,7 +194,7 @@ export default function SeoDirectoryFooter({
             <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs sm:text-sm text-zinc-600 dark:text-zinc-400">
               {POPULAR_SEARCHES.map((item) => (
                 <li key={item.href}>
-                  <Link href={item.href} className="hover:text-brand-green transition-colors">
+                  <Link href={item.href} prefetch={false} className="hover:text-brand-green transition-colors">
                     {item.label}
                   </Link>
                 </li>
@@ -210,6 +213,7 @@ export default function SeoDirectoryFooter({
               <Link
                 key={loc.slug}
                 href={`/immobilier/location/${loc.slug}`}
+                prefetch={false}
                 className="rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:border-brand-green hover:text-brand-green transition-colors"
               >
                 Location {loc.name}

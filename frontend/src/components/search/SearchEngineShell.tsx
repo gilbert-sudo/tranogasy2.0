@@ -40,6 +40,7 @@ import SearchRadiusFloatingBar from './SearchRadiusFloatingBar';
 import MapPropertyPreviewCarousel from './MapPropertyPreviewCarousel';
 import AdvancedFilterModal from './AdvancedFilterModal';
 import PropertyCard from '@/components/PropertyCard';
+import PropertyCardSkeleton from '@/components/PropertyCardSkeleton';
 import TranogasyFeed from '@/components/feed/TranogasyFeed';
 import { FeedProperty } from '@/components/feed/types';
 
@@ -69,12 +70,14 @@ export interface SearchSeoContext {
 
 interface SearchEngineShellProps {
   initialSnapshot?: MapIndexPayload | null;
+  initialSeedProperties?: Record<string, any>[] | null;
   seoContext?: SearchSeoContext | null;
   footerSlot?: React.ReactNode;
 }
 
 export default function SearchEngineShell({
   initialSnapshot = null,
+  initialSeedProperties = null,
   seoContext = null,
   footerSlot = null,
 }: SearchEngineShellProps) {
@@ -124,6 +127,7 @@ export default function SearchEngineShell({
     DEFAULT_MARKET.slug,
     seoContext?.initialFilters ?? null,
     seoContext?.routeKey,
+    initialSeedProperties,
   );
 
   // Derive active viewMode synchronously from ?mode= so arriving on /search?mode=map opens directly on the map with zero flash of list mode
@@ -754,7 +758,13 @@ export default function SearchEngineShell({
                 </div>
 
                 {/* Cards Grid */}
-                {filteredProperties.length === 0 ? (
+                {isLoading && filteredProperties.length === 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                    {Array.from({ length: 6 }).map((_, idx) => (
+                      <PropertyCardSkeleton key={`split-skeleton-${idx}`} />
+                    ))}
+                  </div>
+                ) : filteredProperties.length === 0 ? (
                   showNearbyOutOfRange ? (
                     <div className="py-2 mb-2 flex flex-wrap items-baseline justify-between gap-2">
                       <p className="font-outfit text-sm text-zinc-500 dark:text-zinc-400">
@@ -997,7 +1007,13 @@ export default function SearchEngineShell({
             </div>
 
             {/* Bento Grid or Empty State */}
-            {filteredProperties.length === 0 ? (
+            {isLoading && filteredProperties.length === 0 ? (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 min-[2100px]:grid-cols-6">
+                {Array.from({ length: 10 }).map((_, idx) => (
+                  <PropertyCardSkeleton key={`list-skeleton-${idx}`} />
+                ))}
+              </div>
+            ) : filteredProperties.length === 0 ? (
               showNearbyOutOfRange ? (
                 <div className="py-2 mb-2 flex flex-wrap items-baseline justify-between gap-2">
                   <p className="font-outfit text-sm text-zinc-500 dark:text-zinc-400">

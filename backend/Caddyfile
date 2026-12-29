@@ -1,4 +1,4 @@
-{$API_DOMAIN:localhost} {
+{$API_DOMAIN:api.tranogasy.mg} {
     encode gzip zstd
 
     header {
@@ -9,4 +9,22 @@
     }
 
     reverse_proxy backend:3001
+}
+
+{$APEX_DOMAIN:tranogasy.mg} {
+    redir https://{$WEB_DOMAIN:www.tranogasy.mg}{uri} permanent
+}
+
+{$WEB_DOMAIN:www.tranogasy.mg} {
+    encode gzip zstd
+
+    header {
+        -Server
+    }
+
+    request_body {
+        max_size 25MB
+    }
+
+    reverse_proxy frontend:3000
 }

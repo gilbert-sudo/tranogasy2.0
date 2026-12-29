@@ -5,7 +5,11 @@ import { findNearestCityFromList, CityLocation } from '@/services/city.service';
 
 export const runtime = 'nodejs';
 
-const BACKEND_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api').replace(/\/$/, '');
+const BACKEND_URL = (
+  process.env.INTERNAL_API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  'http://localhost:3001/api'
+).replace(/\/$/, '');
 
 let cachedCities: CityLocation[] | null = null;
 

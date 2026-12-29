@@ -1,15 +1,11 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import SearchEngineShell from '@/components/search/SearchEngineShell';
-import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
 import {
   SITE_LOCALE,
   SITE_NAME,
   SITE_URL,
-  fetchServerMapIndex,
 } from '@/lib/seo';
-
-export const revalidate = 60; // ISR 60s — instant server-hydrated map catalog on Web
 
 export const metadata: Metadata = {
   title: 'Recherche & Carte Interactive Immobilière à Antananarivo',
@@ -60,16 +56,14 @@ function SearchLoadingFallback() {
   );
 }
 
-export default async function SearchPage() {
-  const initialSnapshot = await fetchServerMapIndex(DEFAULT_MARKET_SLUG, 60);
-
+export default function SearchPage() {
   return (
     <>
       <h1 className="sr-only">
         Recherche immobilière et carte interactive à Antananarivo — TranoGasy
       </h1>
       <Suspense fallback={<SearchLoadingFallback />}>
-        <SearchEngineShell initialSnapshot={initialSnapshot} />
+        <SearchEngineShell />
       </Suspense>
     </>
   );

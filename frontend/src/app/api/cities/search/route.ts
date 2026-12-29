@@ -4,7 +4,11 @@ import path from 'path';
 
 export const runtime = 'nodejs';
 
-const BACKEND_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api').replace(/\/$/, '');
+const BACKEND_URL = (
+  process.env.INTERNAL_API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  'http://localhost:3001/api'
+).replace(/\/$/, '');
 
 let cachedCities: any[] | null = null;
 

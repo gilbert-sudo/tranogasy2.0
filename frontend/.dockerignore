@@ -1,0 +1,20 @@
+node_modules
+.next
+out
+build
+ios
+android
+.git
+.vercel
+*.tsbuildinfo
+.DS_Store
+
+# Never copy local dev or server secret env files into Docker build context.
+# Public build-time NEXT_PUBLIC_* vars are read from .env.production on the VM;
+# server-only secrets (R2/GCS) are mounted at runtime via docker-compose env_file (.env.server).
+.env
+.env.local
+.env.development
+.env.development.local
+.env.server
+.env.production.local

@@ -340,6 +340,7 @@ export function usePropertySearch(
   marketSlug: string = DEFAULT_MARKET_SLUG,
   initialFiltersOverride?: Partial<SearchFilters> | null,
   initialFiltersKey?: string,
+  initialSeedProperties?: Record<string, any>[] | null,
 ) {
   const addPropertiesToGlobalStore = usePropertyStore((s) => s.addProperties);
 
@@ -407,7 +408,7 @@ export function usePropertySearch(
   const setCatalogMeta = useSearchStore((s) => s.setCatalogMeta);
   const setIsInitialized = useSearchStore((s) => s.setIsInitialized);
 
-  // Instant zero-wait initial catalog from SSR snapshot or synchronous memory cache (prefetched on homepage)
+  // Instant zero-wait initial catalog from SSR snapshot, memory cache, or lightweight SEO seed
   const instantInitialCatalog = useMemo(() => {
     if (catalogProperties.length > 0) return catalogProperties;
     if (initialSnapshot?.items && initialSnapshot.items.length > 0) {
@@ -417,8 +418,11 @@ export function usePropertySearch(
     if (mem?.payload?.items && mem.payload.items.length > 0) {
       return hydrateCompactCatalog(mem.payload.items);
     }
+    if (initialSeedProperties && initialSeedProperties.length > 0) {
+      return initialSeedProperties;
+    }
     return [];
-  }, [catalogProperties, initialSnapshot, marketSlug]);
+  }, [catalogProperties, initialSnapshot, initialSeedProperties, marketSlug]);
 
   const [isLoading, setIsLoading] = useState(
     () => instantInitialCatalog.length === 0 && !isInitialized,

@@ -16,7 +16,9 @@ const nextConfig: NextConfig = {
         output: 'export' as const,
         trailingSlash: true,
       }
-    : {}),
+    : {
+        output: 'standalone' as const,
+      }),
   allowedDevOrigins: [
     '172.28.224.1',
     '192.168.88.168',

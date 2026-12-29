@@ -6,7 +6,6 @@ import { ChevronRight } from 'lucide-react';
 import SearchEngineShell, {
   SearchSeoContext,
 } from '@/components/search/SearchEngineShell';
-import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
 import { HOUSE_TYPE_VALUES, HouseType } from '@/lib/propertyTypes';
 import {
   ParsedImmobilierRoute,
@@ -18,7 +17,6 @@ import {
   SITE_URL,
   SeoPropertySummary,
   buildItemListJsonLd,
-  fetchServerMapIndex,
   fetchServerProperties,
   formatAriary,
   getEffectivePropertyPrice,
@@ -274,18 +272,16 @@ export default async function ImmobilierProgrammaticPage({
   const apiType = parsed.transaction === 'vente' ? 'sale' : 'rent';
   const queryLocation = parsed.location ? parsed.location.query : undefined;
 
-  // Fetch both the full interactive search catalog snapshot AND the paginated route results in parallel
-  const [initialSnapshot, result] = await Promise.all([
-    fetchServerMapIndex(DEFAULT_MARKET_SLUG, 60),
-    fetchServerProperties({
-      page: pageNum,
-      limit: PAGE_SIZE,
-      type: apiType,
-      houseType: parsed.category || 'all',
-      q: queryLocation,
-      revalidateSeconds: 1800,
-    }),
-  ]);
+  // Fetch only the lightweight paginated SEO results on the server (~25 KB);
+  // the browser hydrates the full interactive map catalog directly from api.tranogasy.mg + IndexedDB.
+  const result = await fetchServerProperties({
+    page: pageNum,
+    limit: PAGE_SIZE,
+    type: apiType,
+    houseType: parsed.category || 'all',
+    q: queryLocation,
+    revalidateSeconds: 1800,
+  });
 
   const metrics = computePriceMetrics(result.properties);
   const copy = buildRouteCopy(parsed, result.total, metrics);
@@ -572,7 +568,7 @@ export default async function ImmobilierProgrammaticPage({
       />
       <Suspense fallback={<SearchBootFallback />}>
         <SearchEngineShell
-          initialSnapshot={initialSnapshot}
+          initialSeedProperties={result.properties}
           seoContext={seoContext}
           footerSlot={editorialSeoFooter}
         />

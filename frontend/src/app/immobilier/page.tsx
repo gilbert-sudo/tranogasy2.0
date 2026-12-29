@@ -5,7 +5,6 @@ import { ChevronRight } from 'lucide-react';
 import SearchEngineShell, {
   SearchSeoContext,
 } from '@/components/search/SearchEngineShell';
-import { DEFAULT_MARKET_SLUG } from '@/lib/markets';
 import { HOUSE_TYPE_VALUES, stripAccentsLower } from '@/lib/propertyTypes';
 import {
   SEO_CATEGORY_INFO,
@@ -14,7 +13,6 @@ import {
   SITE_NAME,
   SITE_URL,
   buildItemListJsonLd,
-  fetchServerMapIndex,
   fetchServerPopularCities,
   fetchServerProperties,
   formatAriary,
@@ -73,23 +71,15 @@ function SearchBootFallback() {
 }
 
 export default async function ImmobilierHubPage() {
-  const [initialSnapshot, rentResult, saleResult, popularCities] =
-    await Promise.all([
-      fetchServerMapIndex(DEFAULT_MARKET_SLUG, 60),
-      fetchServerProperties({
-        page: 1,
-        limit: 8,
-        type: 'rent',
-        revalidateSeconds: 1800,
-      }),
-      fetchServerProperties({
-        page: 1,
-        limit: 4,
-        type: 'sale',
-        revalidateSeconds: 1800,
-      }),
-      fetchServerPopularCities(50),
-    ]);
+  const [rentResult, popularCities] = await Promise.all([
+    fetchServerProperties({
+      page: 1,
+      limit: 12,
+      type: 'rent',
+      revalidateSeconds: 1800,
+    }),
+    fetchServerPopularCities(50),
+  ]);
 
   const antananarivoLocations = SEO_LOCATIONS.filter(
     (loc) => loc.parentCity === 'Antananarivo',
@@ -289,7 +279,7 @@ export default async function ImmobilierHubPage() {
       />
       <Suspense fallback={<SearchBootFallback />}>
         <SearchEngineShell
-          initialSnapshot={initialSnapshot}
+          initialSeedProperties={rentResult.properties}
           seoContext={seoContext}
           footerSlot={editorialDirectoryFooter}
         />
